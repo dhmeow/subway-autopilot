@@ -10,12 +10,11 @@ An offline Android overlay assistant for **Subway Surfers**. It captures the scr
 
 ## Deliverables
 
-| File | Purpose |
+| File | Where |
 | --- | --- |
-| [`dist/SubwayAutopilot-1.0.0-arm64-debug.apk`](dist/SubwayAutopilot-1.0.0-arm64-debug.apk) | Installable debug APK (~37 MB), arm64-v8a only |
-| [`dist/SubwayAutopilot-1.0.0-source.zip`](dist/SubwayAutopilot-1.0.0-source.zip) | Complete Android Studio / Gradle project |
-| [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt) | Checksums for both files |
-| This folder | The same project source, ready to open in Android Studio |
+| Debug APK (arm64-v8a, ~37 MB) | [Releases → v1.0.0](../../releases/tag/v1.0.0). GitHub Actions builds it from this source (`.github/workflows/build-apk.yml`) and attaches it with `SHA256SUMS-release.txt`. |
+| Project source | This repository. It is the complete Android Studio / Gradle project. |
+| Original hand-off files | `dist/` in the chat workspace: `SubwayAutopilot-1.0.0-arm64-debug.apk`, `SubwayAutopilot-1.0.0-source.zip`, `SHA256SUMS.txt` |
 
 APK facts:
 
@@ -138,6 +137,11 @@ Requirements: JDK 17 and Android SDK platform/build-tools 35, `ANDROID_HOME` set
 ```
 
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The project can also be opened directly in Android Studio (Gradle sync uses the included wrapper).
+
+Notes for this repository:
+
+- The Gradle wrapper JAR (`gradle/wrapper/gradle-wrapper.jar`) is a binary file and is not stored here. Run `gradle wrapper --gradle-version 8.9` once in the project root to recreate it, or let Android Studio download Gradle.
+- The GitHub Actions workflow `.github/workflows/build-apk.yml` does not need the wrapper JAR: it installs Gradle 8.9 directly, builds the debug APK, runs the unit tests and attaches the APK to the `v1.0.0` pre-release.
 
 `tools/analyze_screenshots.py` is a **development-only** Python port of the analyzer for offline sanity checks on screenshot files. It is not part of the APK and needs Python with OpenCV and NumPy.
 
