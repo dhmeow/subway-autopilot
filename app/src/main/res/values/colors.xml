@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_deep">#070C18</color>
+    <color name="bg_mid">#0D1730</color>
+    <color name="surface">#111A2D</color>
+    <color name="surface_high">#17233B</color>
+    <color name="surface_low">#0C1425</color>
+    <color name="stroke">#223150</color>
+    <color name="stroke_strong">#34486C</color>
+
+    <color name="accent_mint">#3DF5C5</color>
+    <color name="accent_mint_dim">#123C35</color>
+    <color name="accent_blue">#6CB8FF</color>
+    <color name="accent_amber">#FFC857</color>
+    <color name="accent_red">#FF6B7A</color>
+    <color name="accent_green">#7DF0A8</color>
+
+    <color name="text_primary">#F4F7FF</color>
+    <color name="text_secondary">#9DACC8</color>
+    <color name="text_muted">#6C7D9D</color>
+    <color name="ink_on_mint">#04120F</color>
+    <color name="ink_on_dark">#070C18</color>
+
+    <color name="pill_ok_bg">#123B34</color>
+    <color name="pill_ok_stroke">#237A66</color>
+    <color name="pill_warn_bg">#3C3016</color>
+    <color name="pill_warn_stroke">#806324</color>
+    <color name="pill_bad_bg">#3B1B25</color>
+    <color name="pill_bad_stroke">#80384A</color>
+    <color name="pill_idle_bg">#192640</color>
+    <color name="pill_idle_stroke">#2F4164</color>
+
+    <color name="overlay_panel">#F2131B2D</color>
+    <color name="overlay_metric">#FF0C1424</color>
+    <color name="overlay_button">#FF1D2942</color>
+    <color name="overlay_stop_bg">#FF3A1C27</color>
+    <color name="overlay_stop_stroke">#FF6A3042</color>
+    <color name="overlay_stop_text">#FFFF93A3</color>
+
+    <color name="launcher_bg">#0B1326</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="transparent">#00000000</color>
+</resources>
