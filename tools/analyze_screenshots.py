@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 WORK_WIDTH = 270
-BAND_COUNT = 10
+BAND_COUNT = 14
 HORIZON_Y = 0.345
 PLAYER_Y = 0.82
 ROI_TOP = 0.44
@@ -18,8 +18,9 @@ LANE_OFFSET_NEAR = 0.30
 LANE_HALF_WIDTH_NEAR = 0.126
 LATERAL_FAN = 0.35
 PLAYER_HINT = 1
-PLAYER_MASK_TOP = 0.58
-PLAYER_MASK_HALF = 0.18
+PLAYER_MASK_TOP = 0.62
+PLAYER_MASK_HALF = 0.10
+PLAYER_MASK_CORE = 0.08
 SENS = 1.0
 
 
@@ -66,14 +67,19 @@ def analyze(path, outdir):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
     edges = cv2.Canny(blurred, 55, 140)
-    # Ignore the runner's own silhouette and arms: they sit in front of the
-    # current lane near the bottom and must never look like a hazard.
+    # Ignore the runner's own silhouette: only the core body is masked, not
+    # the whole current lane. Above the runner's shoulders the lane stays
+    # visible so a hazard can still be tracked toward the player.
     mask_top = int(round(h * PLAYER_MASK_TOP))
-    for r in range(mask_top, h):
+    mask_bottom = h
+    for r in range(mask_top, mask_bottom):
         yn = (r + 0.5) / h
         cxp = lane_center(PLAYER_HINT, yn) * w
-        x0 = max(0, int(round(cxp - PLAYER_MASK_HALF * w)))
-        x1 = min(w, int(round(cxp + PLAYER_MASK_HALF * w)))
+        local_half = lane_half(yn) * w
+        full_half = PLAYER_MASK_HALF * w
+        mask_half = full_half if yn < 0.62 else max(local_half, min(full_half, abs(cxp - round(cxp - full_half))))
+        x0 = max(0, int(round(cxp - mask_half)))
+        x1 = min(w, int(round(cxp + mask_half)))
         edges[r, x0:x1] = 0
 
     binary_edges = (edges > 0).astype(np.uint8) * 255
@@ -124,14 +130,14 @@ def analyze(path, outdir):
                 edge[lane, b] = es / n
                 sat[lane, b] = ss / n
 
-    abs_base = 0.10 / SENS
-    margin = 0.035 / SENS
+    abs_base = 0.085 / SENS
+    margin = 0.030 / SENS
     occupied = np.zeros((3, bands), dtype=bool)
     for b in range(bands):
         row_min = edge[:, b].min()
         for lane in range(3):
             e = edge[lane, b]
-            occupied[lane, b] = (e > abs_base) and ((e > row_min + margin) or (e > abs_base * 1.45))
+            occupied[lane, b] = (e > abs_base) and ((e > row_min + margin) or (e > abs_base * 1.35))
 
     near_vals = [edge[l, b] for l in range(3) for b in range(bands)
                  if (roi_top + (b + 0.5) * band_h) / h > 0.54]
@@ -148,6 +154,8 @@ def analyze(path, outdir):
             edge[2, b], '*' if occupied[2, b] else ' '))
 
     hazards = {}
+    mask_top_row = int(round(h * PLAYER_MASK_TOP))
+    mask_bottom_row = h
     for lane in range(3):
         b = 0
         while b < bands:
@@ -214,14 +222,15 @@ def analyze(path, outdir):
                 typ = 'UNKNOWN'
             else:
                 typ = 'LOW_BARRIER'
+            bottom_clamped = eff_top >= mask_top_row and eff_top <= mask_bottom_row
             cand = dict(type=typ, y_bottom=y_bottom, y_top=eff_top / h, rel=rel, span=span,
                         top_row=eff_top, bottom_row=bottom_row, top_avg=top_avg, bot_avg=bot_avg,
-                        all_busy=all_busy, elevated=elevated)
+                        all_busy=all_busy, elevated=elevated, bottom_clamped=bottom_clamped)
             if lane not in hazards or y_bottom > hazards[lane]['y_bottom']:
                 hazards[lane] = cand
             print(f' lane {lane}: bands {b}-{last} span={span} bottomY={y_bottom:.3f} '
                   f'topY={eff_top/h:.3f} relH={rel:.2f} topEx={top_avg:.3f} botEx={bot_avg:.3f} '
-                  f'elev={elevated} allBusy={all_busy} -> {typ}')
+                  f'elev={elevated} allBusy={all_busy} clamped={bottom_clamped} -> {typ}')
             b = last + 1
 
     # Gold coin blobs. Coin lines merge into elongated components, so accept
