@@ -327,15 +327,10 @@ class DecisionEngine {
         prevHazardType.fill(null)
 
         lastLaneChangeAtMs = nowMs - LANE_COOLDOWN_MS - 1L
-        lastJumpAtMs = nowMs - 10_000L
-        lastSlideAtMs = nowMs - 10_000L
         lastSpeedObservationMs = NEG
 
-        if (!hadValidSession) {
-            lane = Playfield.CENTRE_LANE
-        }
         val visual = scene.playerLane
-        if (!hadValidSession && visual != null && visual in 0 until Playfield.LANE_COUNT &&
+        if (visual != null && visual in 0 until Playfield.LANE_COUNT &&
             scene.playerConfidence >= ENTER_CONFIDENCE
         ) {
             lane = visual
