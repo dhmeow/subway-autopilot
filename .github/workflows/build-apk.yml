@@ -1,7 +1,8 @@
 name: Build debug APK
 
 # Builds the app on a clean GitHub runner, runs the unit tests, and attaches
-# the debug APK plus its SHA256 checksum to the v1.0.0 pre-release.
+# the debug APK, a source zip and their SHA256 checksums to the v1.0.0
+# pre-release.
 on:
   push:
     branches: [ main ]
@@ -36,17 +37,18 @@ jobs:
           name: SubwayAutopilot-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Attach APK and checksum to release v1.0.0
+      - name: Attach APK, source zip and checksum to release v1.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           cp app/build/outputs/apk/debug/app-debug.apk SubwayAutopilot-1.0.0-arm64-debug.apk
-          sha256sum SubwayAutopilot-1.0.0-arm64-debug.apk > SHA256SUMS-release.txt
+          git archive --format=zip --prefix=SubwayAutopilot-1.0.0-source/ -o SubwayAutopilot-1.0.0-source.zip HEAD
+          sha256sum SubwayAutopilot-1.0.0-arm64-debug.apk SubwayAutopilot-1.0.0-source.zip > SHA256SUMS-release.txt
           if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 SubwayAutopilot-1.0.0-arm64-debug.apk SHA256SUMS-release.txt --clobber
+            gh release upload v1.0.0 SubwayAutopilot-1.0.0-arm64-debug.apk SubwayAutopilot-1.0.0-source.zip SHA256SUMS-release.txt --clobber
           else
-            gh release create v1.0.0 SubwayAutopilot-1.0.0-arm64-debug.apk SHA256SUMS-release.txt \
+            gh release create v1.0.0 SubwayAutopilot-1.0.0-arm64-debug.apk SubwayAutopilot-1.0.0-source.zip SHA256SUMS-release.txt \
               --title "Subway Autopilot 1.0.0 - test build" --prerelease \
               --notes "Test build. Autonomous gameplay is NOT yet demonstrated."
           fi
