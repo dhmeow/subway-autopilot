@@ -1,0 +1,2 @@
+9bd0bf58fb0d04a72781f4d932b1eba9d8213bbaf2c67566f4ebd1ad1ee0883b  SubwayAutopilot-1.0.0-arm64-debug.apk
+02306dd48a909296311d22855c33023e38ef72e1153569be6149b74c9d6c187b  SubwayAutopilot-1.0.0-source.zip
