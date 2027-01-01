@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Mint signal disc -->
+    <path
+        android:fillColor="#3DF5C5"
+        android:pathData="M54,25 A29,29 0 1 1 54,83 A29,29 0 1 1 54,25 Z" />
+
+    <!-- Motion ticks -->
+    <path
+        android:fillColor="#0B1426"
+        android:pathData="M27,50 h9 v3 h-9 z M30,58 h6 v3 h-6 z M72,50 h9 v3 h-9 z M72,58 h6 v3 h-6 z" />
+
+    <!-- Train body -->
+    <path
+        android:fillColor="#0B1426"
+        android:pathData="M46,36 L62,36 A8,8 0 0 1 70,44 L70,67 A8,8 0 0 1 62,75 L46,75 A8,8 0 0 1 38,67 L38,44 A8,8 0 0 1 46,36 Z" />
+
+    <!-- Windshield -->
+    <path
+        android:fillColor="#E9FFF9"
+        android:pathData="M46,43 L62,43 A2,2 0 0 1 64,45 L64,55 A2,2 0 0 1 62,57 L46,57 A2,2 0 0 1 44,55 L44,45 A2,2 0 0 1 46,43 Z" />
+
+    <!-- Headlights -->
+    <path
+        android:fillColor="#FFC857"
+        android:pathData="M45,65 A2.6,2.6 0 1 1 45,70.2 A2.6,2.6 0 1 1 45,65 Z M63,65 A2.6,2.6 0 1 1 63,70.2 A2.6,2.6 0 1 1 63,65 Z" />
+
+    <!-- Bumper -->
+    <path
+        android:fillColor="#3DF5C5"
+        android:pathData="M47,72.5 h14 v2.2 h-14 z" />
+</vector>
