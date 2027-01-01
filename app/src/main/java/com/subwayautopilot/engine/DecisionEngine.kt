@@ -5,21 +5,9 @@ import com.subwayautopilot.vision.LaneHazard
 import com.subwayautopilot.vision.Playfield
 import com.subwayautopilot.vision.SceneAnalysis
 import com.subwayautopilot.vision.SwipeAction
+import kotlin.math.max
 
-/**
- * Pure decision logic for the autopilot. It has no Android dependencies and
- * can be unit-tested with synthetic scenes.
- *
- * Priority:
- *  1. Do not collide: jump low barriers, slide under high barriers, change
- *     lane for trains.
- *  2. Do not change lanes for no reason or into a blocked lane.
- *  3. Change lane for coins / power-ups only when both lanes are clear.
- *
- * The engine keeps an internal lane and vertical state. It updates that state
- * optimistically when it returns an action. If the gesture could not be sent,
- * the service calls [onActionFailed] to roll the state back.
- */
+/**Pure decision logic for the autopilot. */
 class DecisionEngine {
 
     enum class ReasonCode {
@@ -60,7 +48,6 @@ class DecisionEngine {
     var latestDecisionAtMs: Long = NEG
         private set
 
-    /** Smoothed downward speed of hazards, in normalised screen heights/second. */
     var speed: Float = DEFAULT_SPEED
         private set
 
@@ -89,7 +76,6 @@ class DecisionEngine {
     private var lastPickupAtMs = NEG
     private var lastCountedCoinY = -1f
 
-    /** Call when autopilot starts or fully restarts. */
     fun reset(nowMs: Long, startLane: Int = Playfield.CENTRE_LANE) {
         lane = startLane.coerceIn(0, Playfield.LANE_COUNT - 1)
         estimatedCoins = 0
@@ -118,7 +104,6 @@ class DecisionEngine {
         lastCountedCoinY = -1f
     }
 
-    /** Call when the user pauses. Lane and coin estimate are kept. */
     fun onPaused(nowMs: Long) {
         vertical = Vertical.GROUND
         verticalUntilMs = 0L
@@ -133,7 +118,6 @@ class DecisionEngine {
         prevHazardType.fill(null)
     }
 
-    /** Call when the user resumes after a pause. */
     fun onResumed(nowMs: Long) {
         vertical = Vertical.GROUND
         verticalUntilMs = 0L
@@ -151,7 +135,6 @@ class DecisionEngine {
         prevHazardType.fill(null)
     }
 
-    /** Call when a queued gesture was rejected or cancelled by Android. */
     fun onActionFailed(decision: Decision, nowMs: Long) {
         if (decision.action == SwipeAction.NONE) return
         if (decision.isLaneChange && lane == decision.newLane) {
@@ -181,10 +164,6 @@ class DecisionEngine {
         return latestDecision.action != SwipeAction.NONE && nowMs - latestDecisionAtMs in 0..windowMs
     }
 
-    /**
-     * One control step. Call it for every analysed frame while running.
-     * [dtMs] is the time since the previous call.
-     */
     fun step(
         scene: SceneAnalysis,
         nowMs: Long,
@@ -212,8 +191,6 @@ class DecisionEngine {
             prevHazardY.fill(Float.NaN)
             prevHazardType.fill(null)
 
-            // A long loss of gameplay means game over, pause menu or an ad.
-            // Start the next run cleanly.
             if (hadValidSession && nowMs - invalidSinceMs > 2500L) {
                 hadValidSession = false
                 lane = Playfield.CENTRE_LANE
@@ -254,7 +231,6 @@ class DecisionEngine {
         val currentHazard = scene.hazards[current]
         val currentTti = ttiOf(currentHazard)
 
-        // 1. Survival: react to the nearest hazard in the player's lane.
         if (currentHazard != null) {
             when (currentHazard.type) {
                 HazardType.LOW_BARRIER -> {
@@ -265,7 +241,6 @@ class DecisionEngine {
                                 nowMs
                             )
                         }
-                        // Already jumping, or jump is cooling down.
                         return Decision(SwipeAction.NONE)
                     }
                 }
@@ -306,8 +281,6 @@ class DecisionEngine {
             }
         }
 
-        // 2. Coins / power-ups: only when both the current and target lanes
-        //    are clear of close hazards.
         if (collectCoins && currentTti >= COIN_SAFE_HORIZON_S) {
             return maybeSeekTreasure(scene, current, nowMs)
         }
@@ -346,12 +319,9 @@ class DecisionEngine {
             val previousType = prevHazardType[i]
             if (hazard != null && !previousY.isNaN()) {
                 val delta = hazard.yBottom - previousY
-                // Barriers may be reclassified as they get closer, but do not
-                // mix a train's motion with a barrier's motion.
                 val sameFamily = previousType == null || previousType == hazard.type ||
                     (previousType != HazardType.TRAIN && previousType != HazardType.UNKNOWN &&
                         hazard.type != HazardType.TRAIN && hazard.type != HazardType.UNKNOWN)
-                // Ignore a switch to a different object and impossible jumps.
                 if (sameFamily && delta > 0.003f && delta < 0.22f) {
                     val instantaneous = delta / dt
                     if (instantaneous in MIN_OBSERVED_SPEED..MAX_OBSERVED_SPEED) {
@@ -479,7 +449,6 @@ class DecisionEngine {
                     bonus += 1f
                 }
             }
-            // Keep more escape routes: prefer the centre lane on a full tie.
             if (target == Playfield.CENTRE_LANE) bonus += 0.25f
             if (bonus > bestBonus) {
                 bestBonus = bonus
@@ -571,9 +540,6 @@ class DecisionEngine {
     private fun ttiOf(hazard: LaneHazard?): Float {
         if (hazard == null) return Float.POSITIVE_INFINITY
         val yBottom = if (hazard.bottomClampedByMask) {
-            // The hazard's real bottom is below the masked region, so it is at
-            // least as low as the mask top in pixel space. Start from the mask
-            // top so the runner's own body does not block a needed action.
             val maskedBottom = Playfield.PLAYER_MASK_TOP_SAFE
             max(Playfield.PLAYER_Y, maskedBottom)
         } else {
@@ -606,9 +572,6 @@ class DecisionEngine {
         private const val COIN_LANE_HOLDOFF_MS = 450L
 
         private const val WARMUP_FRAMES = 4
-        // The vision lane hint is weak: in real frames nearby trains and
-        // coins often score higher than the runner. Only an extremely clear
-        // signal may override the lane tracked from issued gestures.
         private const val ENTER_CONFIDENCE = 0.85f
         private const val RESYNC_CONFIDENCE = 0.85f
         private const val RESYNC_HOLDOFF_MS = 480L

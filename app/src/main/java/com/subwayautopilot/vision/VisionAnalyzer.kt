@@ -19,39 +19,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Offline, heuristic computer vision for Subway Surfers.
- *
- * Everything runs on the phone with OpenCV. There is no model download and no
- * network call.
- *
- * Pipeline for one frame:
- *  1. Downscale to 270 px wide, blur, then find edges (Canny).
- *  2. Erase the runner's own silhouette from the edge map near the bottom,
- *     so arms/feet cannot read as a hazard.
- *  3. Sample edge density inside perspective lane trapezoids (0.44-0.75)
- *     in 14 depth bands. Lanes fan out quickly, as in real gameplay frames.
- *  4. A cell is occupied when its edge density is clearly above both an
- *     absolute floor and the clearest lane at the same depth. Rail lines are
- *     present in every lane, so comparing lanes removes most of the track
- *     texture while trains, barriers and ramps stand out.
- *  5. Vertical groups of at least two occupied bands become hazard
- *     candidates. The pixel height of the candidate relative to the local
- *     lane width, plus whether it is grounded, decides: low barrier (jump),
- *     overhead barrier (slide) or train (change lane).
- *  6. Gold blobs (single coins or merged coin lines) become coin targets.
- *     Larger round saturated blobs become power-up targets. The player's
- *     lane hint comes from the densest lower-lane window.
- *
- * The thresholds are tuned for a typical portrait Subway Surfers layout.
- * They are heuristics, not a trained detector. The sensitivity setting scales
- * the edge thresholds; see README for known limits.
- */
 class VisionAnalyzer {
 
-    /** 1.0 is the default. Higher values flag obstacles more easily. */
-    @Volatile
-    var sensitivity: Float = 1.0f
+    @Volatile var sensitivity: Float = 1.0f
 
     private data class CoinBlob(
         val lane: Int,
@@ -92,13 +62,6 @@ class VisionAnalyzer {
     private val morphKernel: Mat =
         Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
 
-    /**
-     * @param bitmap captured screen frame
-     * @param excludeNorm optional overlay bounds {left, top, right, bottom}
-     *                    normalised to the screen, excluded from analysis
-     * @param playerLaneHint lane the engine currently believes the runner is
-     *                       in; used to mask the runner's own body
-     */
     fun analyze(
         bitmap: Bitmap,
         excludeNorm: FloatArray? = null,
@@ -118,28 +81,18 @@ class VisionAnalyzer {
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
         Imgproc.Canny(blurred, edges, 55.0, 140.0)
 
-        // Erase the runner's own silhouette and arms from the edge map. This
-        // area is close to the camera in the current lane, and arms can spill
-        // into a side lane's window. Nothing this low is reacted to anyway.
-        val laneHint = playerLaneHint.coerceIn(0, Playfield.LANE_COUNT - 1)
         val maskTopY = PLAYER_MASK_TOP
         val maskTop = (h * maskTopY).roundToInt().coerceIn(roiTop, h)
         val maskBottom = h
-        val laneHint = playerLaneHint.coerceIn(0, Playfield.LANE_COUNT - 1)
-        // Mask only the runner's silhouette, not the whole current lane.
-        // The body is about +-0.08 of the width around the hint lane at its
-        // height; the shoulders/legs live roughly from 0.62 down. Above 0.62
-        // we only mask a narrow vertical slice, to keep the rest of the lane
-        // visible.
         for (r in maskTop until maskBottom) {
             val yn = (r + 0.5f) / h
-            val centerX = Playfield.laneCenterX(laneHint, yn) * w
             val localHalf = Playfield.laneHalfWidth(yn) * w
             val fullHalf = PLAYER_MASK_HALF * w
+            val centerX = PLAYER_MASK_HALF * w
             val maskHalf = if (yn >= 0.62f) {
-                max(localHalf, min(fullHalf, centerX - Math.floor(centerX - fullHalf).toDouble()))
+                max(localHalf, min(fullHalf, centerX - floor(centerX - fullHalf)))
             } else {
-                min(fullHalf, centerX - Math.floor(centerX - fullHalf).toDouble())
+                min(fullHalf, centerX - floor(centerX - fullHalf))
             }
             val x0 = floor(centerX - maskHalf).toInt().coerceIn(0, w - 1)
             val x1 = ceil(centerX + maskHalf).toInt().coerceIn(x0 + 1, w)
@@ -160,7 +113,6 @@ class VisionAnalyzer {
         val sens = sensitivity.coerceIn(0.5f, 1.6f)
         val exclude = makeExcludeRect(excludeNorm, w, h)
 
-        // Per-row edge density and occlusion inside each lane.
         val rowEdge = Array(Playfield.LANE_COUNT) { FloatArray(h) }
         val rowOccluded = Array(Playfield.LANE_COUNT) { BooleanArray(h) }
         for (r in roiTop until roiBottom) {
@@ -179,7 +131,6 @@ class VisionAnalyzer {
             }
         }
 
-        // Baseline at each row: the clearest unoccluded lane.
         val rowBase = FloatArray(h) { -1f }
         for (r in roiTop until roiBottom) {
             var base = Float.MAX_VALUE
@@ -194,7 +145,6 @@ class VisionAnalyzer {
             rowBase[r] = if (count > 0) base else -1f
         }
 
-        // Sample 14 depth bands for each lane.
         val bands = BAND_COUNT
         val bandHeight = (roiBottom - roiTop).toFloat() / bands
         val edge = Array(Playfield.LANE_COUNT) { FloatArray(bands) }
@@ -230,11 +180,6 @@ class VisionAnalyzer {
             }
         }
 
-
-
-        val maskTopRow = (h * PLAYER_MASK_TOP).roundToInt().coerceIn(roiTop, h)
-        val maskBottomRow = h
-
         val absBase = 0.085f / sens
         val margin = 0.030f / sens
         val occupied = Array(Playfield.LANE_COUNT) { BooleanArray(bands) }
@@ -248,7 +193,6 @@ class VisionAnalyzer {
                     (e > rowMin + margin || e > absBase * 1.35f)
             }
         }
-
 
         var nearSum = 0f
         var nearCount = 0
@@ -273,8 +217,6 @@ class VisionAnalyzer {
         val overlayOverTrack = exclude != null && occludedFraction > 0.004f
         val minNearEdge = 0.020f / (0.70f + 0.30f * sens)
 
-        // Not gameplay: black frame, flash, menu with too little track texture,
-        // or the panel hides too much of the playfield.
         if (meanGray < 12.0 || meanGray > 246.0 || nearEdgeAverage < minNearEdge ||
             occludedFraction > 0.50f
         ) {
@@ -289,7 +231,9 @@ class VisionAnalyzer {
         val (playerLane, playerConfidence) =
             detectPlayerLane(w, h, rowOccluded)
 
-        val hazards = detectHazards(w, h, sens, occupied, bandHeight, rowEdge, rowBase, rowOccluded)
+        val maskTopRow = (h * PLAYER_MASK_TOP).roundToInt().coerceIn(roiTop, h)
+        val maskBottomRow = h
+        val hazards = detectHazards(w, h, sens, occupied, bandHeight, rowEdge, rowBase, rowOccluded, maskTopRow, maskBottomRow)
         val targets = detectTargets(w, h, exclude)
 
         return SceneAnalysis(
@@ -315,7 +259,9 @@ class VisionAnalyzer {
         bandHeight: Float,
         rowEdge: Array<FloatArray>,
         rowBase: FloatArray,
-        rowOccluded: Array<BooleanArray>
+        rowOccluded: Array<BooleanArray>,
+        maskTopRow: Int,
+        maskBottomRow: Int
     ): Map<Int, LaneHazard> {
         val hazards = HashMap<Int, LaneHazard>()
         val bands = BAND_COUNT
@@ -329,8 +275,6 @@ class VisionAnalyzer {
                     continue
                 }
 
-                // Group consecutive occupied bands. One empty band is allowed
-                // inside an object (for example a dark stripe).
                 var last = b
                 var j = b + 1
                 while (j < bands) {
@@ -347,8 +291,6 @@ class VisionAnalyzer {
                 }
 
                 val span = last - b + 1
-                // A single occupied band is usually track noise, a coin line
-                // or part of the runner. Real obstacles span at least two.
                 if (span < 2) {
                     b = last + 1
                     continue
@@ -362,8 +304,6 @@ class VisionAnalyzer {
                     occupied[0][it] && occupied[1][it] && occupied[2][it]
                 } * 2 >= span
 
-                // Refine the top edge with the per-row profile, scanning up
-                // from the bottom. A small gap tolerance bridges thin stripes.
                 val maxGap = max(3, (h * 0.008f).roundToInt())
                 var topRow = -1
                 var gap = 0
@@ -402,8 +342,6 @@ class VisionAnalyzer {
                 )
                 val relativeHeight = heightPx / laneWidthPx
 
-                // Overhead barriers have most edges in their upper part and a
-                // weak lower part (the gap the player slides through).
                 val third = max(1, heightPx / 3)
                 val topEnd = min(bottomRow + 1, effectiveTop + third)
                 val bottomStart = max(effectiveTop, bottomRow - third + 1)
@@ -428,8 +366,6 @@ class VisionAnalyzer {
                 val elevated = heightPx >= 7 &&
                     (bottomAvg < topAvg * 0.62f || (bottomAvg < 0.045f && topAvg > 0.08f))
 
-                // Classification is driven by the pixel height found by the
-                // row scan, not by how many cells were grouped.
                 val type = when {
                     relativeHeight >= 0.68f -> HazardType.TRAIN
                     elevated && relativeHeight >= 0.28f -> HazardType.HIGH_BARRIER
@@ -460,7 +396,6 @@ class VisionAnalyzer {
         h: Int,
         exclude: IntArray?
     ): TargetResult {
-        // ---------- Coins: gold singles and merged coin lines ----------
         Core.inRange(hsv, Scalar(8.0, 90.0, 120.0), Scalar(38.0, 255.0, 255.0), goldMask)
         Imgproc.morphologyEx(goldMask, goldMask, Imgproc.MORPH_CLOSE, morphKernel)
         val goldContours = ArrayList<MatOfPoint>()
@@ -489,9 +424,6 @@ class VisionAnalyzer {
             } else {
                 0f
             }
-            // Coin lines merge into tall blobs; accept those as well as round
-            // singles. Huge saturated orange areas (train fronts) are rejected
-            // by the area cap and the shape tests.
             val roundOk = aspect in 0.40f..2.5f && circularity >= 0.25f
             val lineOk = rect.height >= 1.25f * rect.width && rect.width <= 0.45f * w
             if (!roundOk && !lineOk) continue
@@ -519,11 +451,8 @@ class VisionAnalyzer {
                 )
             )
         }
-        // Native contour buffers are not managed by the JVM GC promptly.
         for (contour in goldContours) contour.release()
 
-        // Group blobs into clusters along each lane. A single tiny blob is
-        // ignored unless it is large enough to be a near coin.
         val coins = HashMap<Int, LaneTarget>()
         var coinCount = 0
         for (lane in 0 until Playfield.LANE_COUNT) {
@@ -559,7 +488,6 @@ class VisionAnalyzer {
             }
         }
 
-        // ---------- Power-ups: larger, round, saturated floating blobs ----------
         Core.inRange(hsv, Scalar(0.0, 105.0, 120.0), Scalar(179.0, 255.0, 255.0), colorMask)
         Imgproc.morphologyEx(colorMask, colorMask, Imgproc.MORPH_OPEN, morphKernel)
         Imgproc.morphologyEx(colorMask, colorMask, Imgproc.MORPH_CLOSE, morphKernel)
@@ -602,8 +530,6 @@ class VisionAnalyzer {
             val widthRatio = rect.width / localLaneWidth
             if (widthRatio < 0.20f || widthRatio > 0.80f) continue
 
-            // Gold coins are also saturated rounds. Skip a blob if a gold coin
-            // was found at almost the same position.
             val looksLikeCoin = coinBlobs.any {
                 abs(it.x - cx) < 0.035f && abs(it.y - cy) < 0.035f
             }
@@ -620,11 +546,6 @@ class VisionAnalyzer {
         return TargetResult(coins, powerUps, coinCount, powerUpCount)
     }
 
-    /**
-     * The runner is the densest edge + colour area around the expected lane
-     * centre near the bottom of the playfield. The result is only a hint used
-     * to confirm or resynchronise the engine's lane; it is never trusted alone.
-     */
     private fun detectPlayerLane(
         w: Int,
         h: Int,
