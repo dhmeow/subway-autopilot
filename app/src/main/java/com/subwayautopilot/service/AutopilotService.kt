@@ -838,7 +838,7 @@ class AutopilotService : Service() {
 
         private const val CHANNEL_ID = "autopilot_capture"
         private const val NOTIFICATION_ID = 4201
-        private const val CAPTURE_MAX_DIM = 1280f
+        private const val CAPTURE_MAX_DIM = 960f
         private const val MAX_IMAGES = 2
 
         private const val DETECT_WAIT = "WAIT"

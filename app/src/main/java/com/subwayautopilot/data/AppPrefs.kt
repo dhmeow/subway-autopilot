@@ -55,7 +55,7 @@ class AppPrefs(context: Context) {
 
         const val MIN_TARGET_FPS = 6
         const val MAX_TARGET_FPS = 20
-        const val DEFAULT_TARGET_FPS = 12
+        const val DEFAULT_TARGET_FPS = 18
 
         const val MIN_SWIPE_MS = 60
         const val MAX_SWIPE_MS = 250

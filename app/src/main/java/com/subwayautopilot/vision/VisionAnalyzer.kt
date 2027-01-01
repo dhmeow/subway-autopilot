@@ -231,7 +231,7 @@ class VisionAnalyzer {
         }
 
 
-n
+
         val maskTopRow = (h * PLAYER_MASK_TOP).roundToInt().coerceIn(roiTop, h)
         val maskBottomRow = h
 
