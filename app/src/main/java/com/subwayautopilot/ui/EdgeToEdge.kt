@@ -1,45 +1,36 @@
 package com.subwayautopilot.ui
 
-import android.graphics.Color
+import android.os.Build
 import android.view.View
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 
-/**
- * Draws the gradient behind the system bars and adds their insets to the
- * scroll content. Required for Android 15+ edge-to-edge enforcement and safe
- * with display cutouts on HyperOS.
- */
-fun setUpEdgeToEdge(activity: AppCompatActivity, root: View) {
-    WindowCompat.setDecorFitsSystemWindows(activity.window, false)
-    @Suppress("DEPRECATION")
-    activity.window.statusBarColor = Color.TRANSPARENT
-    @Suppress("DEPRECATION")
-    activity.window.navigationBarColor = Color.TRANSPARENT
-
-    val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
-    controller.isAppearanceLightStatusBars = false
-    controller.isAppearanceLightNavigationBars = false
-
-    val baseLeft = root.paddingLeft
-    val baseTop = root.paddingTop
-    val baseRight = root.paddingRight
-    val baseBottom = root.paddingBottom
-
-    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-        val bars = insets.getInsets(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-        )
-        view.setPadding(
-            baseLeft + bars.left,
-            baseTop + bars.top,
-            baseRight + bars.right,
-            baseBottom + bars.bottom
-        )
-        insets
+/** Helper to opt in to edge-to-edge and handle system insets for a window. */
+object EdgeToEdge {
+    fun install(activity: android.app.Activity) {
+        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
     }
-    ViewCompat.requestApplyInsets(root)
+
+    fun applyInsets(view: View) {
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Insets.Type.systemBars())
+            v.updatePadding(
+                top = systemBars.top,
+                bottom = systemBars.bottom,
+                left = systemBars.left,
+                right = systemBars.right
+            )
+            insets
+        }
+    }
+
+    fun applyImeInsets(view: View) {
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Insets.Type.ime())
+            v.updatePadding(bottom = ime.bottom)
+            insets
+        }
+    }
 }

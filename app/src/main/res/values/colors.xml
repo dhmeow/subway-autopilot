@@ -1,1 +1,26 @@
-!
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink_on_mint">#1A2330</color>
+    <color name="text_primary">#1A2330</color>
+    <color name="text_secondary">#5A6B7B</color>
+    <color name="text_muted">#7A8A99</color>
+    <color name="accent_mint">#4FD1C5</color>
+    <color name="accent_amber">#FFC107</color>
+    <color name="accent_blue">#42A5F5</color>
+    <color name="accent_red">#EF5350</color>
+    <color name="overlay_panel">#1E2A36</color>
+    <color name="overlay_btn_neutral">#2C3E50</color>
+    <color name="overlay_btn_danger">#7B241C</color>
+    <color name="overlay_stop_text">#FFCCCC</color>
+    <color name="metric_bg">#243447</color>
+    <color name="card">#2C3E50</color>
+    <color name="card_soft">#1E2A36</color>
+    <color name="step_tile">#243447</color>
+    <color name="offline_pill">#2C3E50</color>
+    <color name="pill_idle">#2C3E50</color>
+    <color name="pill_ok">#1A3A32</color>
+    <color name="pill_warn">#3A2E1A</color>
+    <color name="pill_bad">#3A1A1A</color>
+    <color name="app_gradient_start">#1A2330</color>
+    <color name="app_gradient_end">#0D1520</color>
+</resources>
