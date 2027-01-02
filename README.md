@@ -8,9 +8,9 @@ The app reads the device screen through MediaProjection, uses the captured bitma
 
 - Opens a MediaProjection session to capture screenshots.
 - Down-samples and crops toward the playfield ROI.
-- Runs a heuristic vision pass: lane geometry, scanline occupancy, edge / color blobs, player-window scoring, and a value box.
-- Builds a scene: player lane hint, hazards per lane, coin / power-up estimates, overlay and occlusion estimates.
-- Runs a pure decision engine over the scene and issues UP / DOWN / LEFT / RIGHT when needed.
+- Runs a heuristic vision pass tuned on real gameplay frames of this game: colour classes remove track, snow, rails and pickups; what is left is cut into connected blobs; every blob is placed in the lane that holds its base row, and classified as train / barrier / unknown.
+- Builds a scene: hazards per lane, overlay and occlusion estimates.
+- Runs a pure decision engine over the scene with a perspective time-to-impact (computed from the screen height of each hazard) and issues LEFT / RIGHT / UP / DOWN when needed.
 - Sends the gestures through AccessibilityService with retries and timing guards.
 
 ### How to build it
@@ -34,17 +34,21 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 ### Limits of the current implementation
 
 - No autonomous gameplay has been demonstrated here. The code compiles and unit tests pass, but it has not been installed and exercised on a phone.
-- Vision is heuristic, not a trained model. It can miss trains and barriers, misclassify hazards, and produce false candidates on busy backgrounds or coin lines. In the screenshot review it still missed some smooth trains and side-lane barriers, and one western-map frame showed a false left-lane hazard near the bottom.
-- Power-up detection returned no candidates on the checked frames; treat power-up seeking as unverified.
-- The coin counter is an estimate from detected blobs, not HUD reading; it will over/under-count.
-- Player lane is tracked mostly from issued swipes, not from fully reliable visual detection. On restart or manual lane change it may take time to resync.
-- The latest changes add a clipped-hazard signal so the engine does not wait on a bottom that the runner's own body hides, but reaction time can still be too late in real gameplay.
+- The screen capture of the app freezes when the phone is screen-recording, so on-device runs cannot be recorded with the system recorder. Use another camera or the built-in debug overlay to check behavior.
+- Vision is heuristic, not a trained model. On the supplied gameplay frames it now finds the side trains, the centre train close to the runner, and the red present box at the end of the second run. It still misses or misfiles some far or edge objects: the centre red box at about 9 s was merged with the left train, a passing snow pile on the right was reported as a train, and a far striped barrier in the right lane was reported as a low barrier.
+- Jump (low barrier) and roll (high barrier) classification uses the shape of the blob (relative height and where the edges are). No close-up of a roll barrier exists in the checked footage, so HIGH_BARRIER is unverified; treat roll as experimental.
+- Player lane is tracked from issued swipes only. It is reset to the centre lane when a new session starts; a manual lane change or missed swipe leaves it wrong until restart.
+- Coins and power-ups are ignored on purpose: they are removed from obstacle detection and the engine does not move toward them.
 - Capture and overlays vary by device and OEM, including single-app vs whole-screen capture, aspect ratio, cutouts, and background limits.
 
 ### What was changed recently
 
-- Step detection and reaction timing were retuned in the offline Python tool and mirrored into the app, including more bands, a tighter player mask, lower occupancy floors, and masked-bottom handling in the decision engine.
-- Documentation was updated to match the current codebase.
+- Rewrote the vision pass, the lane geometry and the decision engine from frames of a real gameplay recording (886x1920 portrait): horizon at 0.22, collision at 0.70, ROI 0.40-0.80, player body masked from 0.55, HUD columns masked.
+- Swipes: the engine now swipes only when the target lane is expected to stay clear until the runner has moved, picks the lane with the most time, and ignores the current lane for a short settle time after a swipe so it does not swipe back and forth.
+- Threat detection: trains, walls of trains and boxes are found by colour-class blobs; a blob blocks every lane it covers at its base row.
+- Time-to-impact is computed in perspective from the hazard's base row, so far objects are not treated like near ones; the approach rate is learned from the observed motion.
+- Coin and power-up detection removed from the analyzer; collecting is off by default.
+- Unit tests rewritten for the new engine (settle window, clamped hazard, rate learning, barrier choice).
 
 ### Files of note
 
