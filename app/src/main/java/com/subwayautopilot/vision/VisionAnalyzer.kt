@@ -16,18 +16,14 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Heuristic vision pass tuned for the 3-lane runner view:
- *
- * - Track pixels (lavender / snow / rails / ties / light glows), warm pickups
- *   (coins, lamps) and bright cyan power-ups are "not an obstacle". Everything
- *   else inside the playfield is an obstacle pixel. Trains have flat coloured
- *   fronts with almost no edges, so edge density alone cannot see them;
- *   colour classes can.
- * - Obstacles are connected blobs. Each blob is assigned to the lanes that
- *   hold its BASE (its lowest visible row), because the face of a tall train
- *   is drawn at the width of its base and would otherwise bleed into the
- *   neighbouring lanes.
- * - The runner's own body and the fixed HUD columns are ignored.
+ * Heuristic vision pass for the 3-lane Subway Surfers runner view:
+ * - track, snow, rails and their shadows, ties and pickups are "ground";
+ * - the rest of the play field is cut into blobs;
+ * - a blob goes to the lanes under its base band (pixel counts), and its base
+ *   must sit on one of the three tracks, so scenery beside the tracks is
+ *   dropped;
+ * - the runner, the top HUD bar, the left mission column and the right score
+ *   cards are ignored.
  */
 class VisionAnalyzer {
 
@@ -52,10 +48,8 @@ class VisionAnalyzer {
     private val stats = Mat()
     private val centroids = Mat()
     private val edgeIntegral = Mat()
-    private val kernel3: Mat =
-        Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
-    private val kernel5: Mat =
-        Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+    private val kernel3 = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+    private val kernel5 = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
 
     private class Blob(val left: Int, val top: Int, val width: Int, val height: Int, val area: Int)
 
@@ -81,24 +75,16 @@ class VisionAnalyzer {
         Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
         Imgproc.Canny(blurred, edges, 55.0, 140.0)
 
-        // ----- ground classes: pixels that are NOT an obstacle -----
-        // Lavender track, light purple shadow and blue-white snow banks.
-        Core.inRange(hsv, Scalar(104.0, 25.0, 185.0), Scalar(152.0, 190.0, 255.0), ground)
-        // White snow and star glare.
-        Core.inRange(hsv, Scalar(0.0, 0.0, 205.0), Scalar(179.0, 70.0, 255.0), maskA)
-        Core.bitwise_or(ground, maskA, ground)
-        // Dusty rose track ties and pink light glows.
-        Core.inRange(hsv, Scalar(150.0, 40.0, 140.0), Scalar(172.0, 140.0, 255.0), maskA)
-        Core.bitwise_or(ground, maskA, ground)
-        Core.inRange(hsv, Scalar(173.0, 40.0, 140.0), Scalar(179.0, 150.0, 255.0), maskA)
-        Core.bitwise_or(ground, maskA, ground)
-        Core.inRange(hsv, Scalar(0.0, 40.0, 140.0), Scalar(6.0, 150.0, 255.0), maskA)
-        Core.bitwise_or(ground, maskA, ground)
-        // Bluish-grey rails.
-        Core.inRange(hsv, Scalar(100.0, 50.0, 130.0), Scalar(122.0, 150.0, 200.0), maskA)
-        Core.bitwise_or(ground, maskA, ground)
-        // Warm pixels: coins, power-ups, lamps, orange lights (dilated so the
-        // anti-aliased halo around a coin does not count as an obstacle).
+        // Ground classes: pixels that are NOT an obstacle (HSV, OpenCV 0-179).
+        ground.setTo(Scalar(0.0))
+        groundClass(104.0, 25.0, 140.0, 152.0, 190.0, 255.0)   // lavender track
+        groundClass(0.0, 0.0, 205.0, 179.0, 70.0, 255.0)      // white snow / glare
+        groundClass(150.0, 40.0, 140.0, 172.0, 140.0, 255.0)  // rose ties
+        groundClass(173.0, 40.0, 140.0, 179.0, 150.0, 255.0)  // pink glow
+        groundClass(0.0, 40.0, 140.0, 6.0, 150.0, 255.0)      // pink glow
+        groundClass(100.0, 50.0, 105.0, 122.0, 205.0, 200.0)  // rails and rail shadow
+        groundClass(112.0, 55.0, 90.0, 145.0, 160.0, 139.0)   // shadowed lavender
+        // Warm coins, lamps and lights (dilated so coin halos are ground).
         Core.inRange(hsv, Scalar(8.0, 60.0, 90.0), Scalar(48.0, 255.0, 255.0), warm)
         Imgproc.dilate(warm, warmD, kernel5)
         Core.bitwise_or(ground, warmD, ground)
@@ -108,7 +94,7 @@ class VisionAnalyzer {
         Core.bitwise_or(ground, maskA, ground)
         Core.bitwise_not(ground, obstacle)
 
-        // ----- valid mask for the ROI -----
+        // Valid mask for the ROI.
         validRoi.setTo(Scalar(255.0))
         val exclude = makeExcludeRect(excludeNorm, w, h)
         var overlayOverTrack = false
@@ -121,19 +107,21 @@ class VisionAnalyzer {
                 overlayOverTrack = area / (roiH.toFloat() * w) > 0.004f
             }
         }
-        // Left HUD icon column (star / fire counters).
+        zeroRect(validRoi, 0, 0, w, (h * HUD_TOP).roundToInt() - roiTop)
         zeroRect(validRoi, 0, (h * HUD_LEFT_TOP).roundToInt() - roiTop, (w * HUD_LEFT_COL).roundToInt(), roiH)
-        // Right HUD score cards.
         zeroRect(validRoi, (w * HUD_RIGHT_COL).roundToInt(), 0, w, (h * HUD_RIGHT_BOTTOM).roundToInt() - roiTop)
-        // The runner's own body: the hidden strip is wider than the current
-        // track, so the whole current lane is ignored below PLAYER_MASK_TOP.
+        // Runner: narrow head strip, then the wide coat / outfit / pet.
         val px = Playfield.laneCenterX(hint, Playfield.PLAYER_Y, hint) * w
-        val strip = Playfield.PLAYER_MASK_HALF * w
         val maskTopRow = (h * Playfield.PLAYER_MASK_TOP).roundToInt()
         zeroRect(
             validRoi,
-            floor(px - strip).toInt(), maskTopRow - roiTop,
-            ceil(px + strip).toInt(), roiH
+            floor(px - Playfield.PLAYER_MASK_HALF * w).toInt(), maskTopRow - roiTop,
+            ceil(px + Playfield.PLAYER_MASK_HALF * w).toInt(), roiH
+        )
+        zeroRect(
+            validRoi,
+            floor(px - Playfield.PLAYER_BODY_HALF * w).toInt(), (h * Playfield.PLAYER_BODY_TOP).roundToInt() - roiTop,
+            ceil(px + Playfield.PLAYER_BODY_HALF * w).toInt(), roiH
         )
         val validRoiPixels = Core.countNonZero(validRoi)
 
@@ -163,10 +151,8 @@ class VisionAnalyzer {
             )
         }
 
-        // ----- obstacle blobs -----
-        val labelCount = Imgproc.connectedComponentsWithStats(
-            obstacleRoi, labels, stats, centroids, 8, CvType.CV_32S
-        )
+        // Obstacle blobs.
+        val labelCount = Imgproc.connectedComponentsWithStats(obstacleRoi, labels, stats, centroids, 8, CvType.CV_32S)
         val minWidth = max(4, (w * MIN_BLOB_WIDTH).roundToInt())
         val minArea = max(12, (w * roiH * MIN_BLOB_AREA).roundToInt())
         val sens = sensitivity.coerceIn(0.5f, 1.6f)
@@ -175,13 +161,8 @@ class VisionAnalyzer {
         val row = IntArray(5)
         for (i in 1 until labelCount) {
             stats.get(i, 0, row)
-            val left = row[0]
-            val top = row[1]
-            val width = row[2]
-            val height = row[3]
-            val area = row[4]
-            if (width < minWidth || height < MIN_BLOB_HEIGHT || area < minArea) continue
-            blobs.add(Blob(left, top, width, height, area))
+            if (row[2] < minWidth || row[3] < MIN_BLOB_HEIGHT || row[4] < minArea) continue
+            blobs.add(Blob(row[0], row[1], row[2], row[3], row[4]))
         }
         mergeBlobs(blobs, max(2, (roiH * MERGE_GAP).roundToInt()))
 
@@ -190,34 +171,64 @@ class VisionAnalyzer {
             val bottomRow = blob.top + blob.height - 1
             val yBottom = (roiTop + bottomRow + 1).toFloat() / h
             val yTop = (roiTop + blob.top).toFloat() / h
-            val xc = (blob.left + blob.width * 0.5f) / w
 
-            // A blob blocks every lane whose base window it covers (walls of
-            // trains span more than one lane). Narrow blobs go to the nearest
-            // lane to their base.
-            val xl = blob.left.toFloat() / w
-            val xr = (blob.left + blob.width).toFloat() / w
-            val half = Playfield.laneHalfWidth(yBottom)
-            val lanes = ArrayList<Int>(Playfield.LANE_COUNT)
-            for (candidate in 0 until Playfield.LANE_COUNT) {
-                val cxn = Playfield.laneCenterX(candidate, yBottom, hint)
-                val overlap = minOf(xr, cxn + half) - max(xl, cxn - half)
-                if (overlap >= 0.6f * 2f * half) lanes.add(candidate)
-            }
-            if (lanes.isEmpty()) {
-                var lane = 0
-                var bestDist = Float.MAX_VALUE
-                for (candidate in 0 until Playfield.LANE_COUNT) {
-                    val d = abs(xc - Playfield.laneCenterX(candidate, yBottom, hint))
-                    if (d < bestDist) {
-                        bestDist = d
-                        lane = candidate
+            // Base band: lowest quarter of the blob (min 4 rows), counted per column.
+            val bandTop = max(blob.top, bottomRow - max(4, blob.height / 4) + 1)
+            val band = obstacleRoi.submat(Rect(blob.left, bandTop, blob.width, bottomRow - bandTop + 1))
+            val bytes = ByteArray(blob.width * band.rows())
+            band.get(0, 0, bytes)
+            val bandRows = band.rows()
+            band.release()
+            val counts = IntArray(blob.width)
+            var total = 0
+            for (r in 0 until bandRows) {
+                val base = r * blob.width
+                for (c in 0 until blob.width) {
+                    if (bytes[base + c].toInt() != 0) {
+                        counts[c]++
+                        total++
                     }
                 }
-                lanes.add(lane)
+            }
+            if (total == 0) continue
+            var weightedX = 0.0
+            for (c in 0 until blob.width) weightedX += (blob.left + c) * counts[c].toDouble()
+            val xc = (weightedX / total / w).toFloat()
+
+            // The base must sit on one of the three tracks, not on scenery.
+            val tol = Playfield.trackHalfWidth(yBottom) * TRACK_PAD + 0.01f
+            var onTrack = false
+            for (lane in 0 until Playfield.LANE_COUNT) {
+                if (abs(xc - Playfield.laneCenterX(lane, yBottom, hint)) <= tol) onTrack = true
+            }
+            if (!onTrack) continue
+
+            // Lane membership by pixel count per lane cell.
+            val half = Playfield.laneHalfWidth(yBottom)
+            val frac = FloatArray(Playfield.LANE_COUNT)
+            for (lane in 0 until Playfield.LANE_COUNT) {
+                val cxn = Playfield.laneCenterX(lane, yBottom, hint)
+                val x0 = (cxn - half) * w
+                val x1 = (cxn + half) * w
+                var inside = 0
+                for (c in 0 until blob.width) {
+                    val cx = blob.left + c
+                    if (cx >= x0 && cx <= x1) inside += counts[c]
+                }
+                frac[lane] = inside.toFloat() / total
+            }
+            val lanes = ArrayList<Int>(Playfield.LANE_COUNT)
+            for (lane in 0 until Playfield.LANE_COUNT) if (frac[lane] >= 0.6f) lanes.add(lane)
+            if (lanes.isEmpty()) {
+                var best = 0
+                for (lane in 1 until Playfield.LANE_COUNT) if (frac[lane] > frac[best]) best = lane
+                lanes.add(best)
+                for (lane in 0 until Playfield.LANE_COUNT) {
+                    if (lane != best && frac[lane] >= 0.3f) lanes.add(lane)
+                }
             }
 
-            val laneWidthPx = max(4f, 2f * Playfield.laneHalfWidth(yBottom) * w)
+            val laneWidthPx = max(4f, 2f * half * w)
             val relHeight = blob.height / laneWidthPx
             val reachesTop = blob.top <= 1
             val third = max(1, blob.height / 3)
@@ -233,18 +244,15 @@ class VisionAnalyzer {
                 scaledRel >= 0.50f -> HazardType.UNKNOWN
                 else -> HazardType.LOW_BARRIER
             }
-            val clamped = (roiTop + bottomRow) >= maskTopRow - 2
             val candidate = LaneHazard(
                 type = type,
                 yBottom = yBottom,
                 yTop = yTop,
-                bottomClampedByMask = clamped
+                bottomClampedByMask = (roiTop + bottomRow) >= maskTopRow - 2
             )
             for (lane in lanes) {
                 val existing = hazards[lane]
-                if (existing == null || candidate.yBottom > existing.yBottom) {
-                    hazards[lane] = candidate
-                }
+                if (existing == null || candidate.yBottom > existing.yBottom) hazards[lane] = candidate
             }
         }
 
@@ -255,6 +263,11 @@ class VisionAnalyzer {
             occludedFraction = 1f - validRoiPixels.toFloat() / (roiH * w),
             nearEdgeDensity = roiFraction
         )
+    }
+
+    private fun groundClass(h0: Double, s0: Double, v0: Double, h1: Double, s1: Double, v1: Double) {
+        Core.inRange(hsv, Scalar(h0, s0, v0), Scalar(h1, s1, v1), maskA)
+        Core.bitwise_or(ground, maskA, ground)
     }
 
     /** Merges pieces of one object: lantern strings or coins can split a blob. */
@@ -334,13 +347,15 @@ class VisionAnalyzer {
     companion object {
         private const val WORK_WIDTH = 270
         private const val EXCLUDE_PAD = 2
-        private const val HUD_LEFT_COL = 0.235f
-        private const val HUD_LEFT_TOP = 0.58f
-        private const val HUD_RIGHT_COL = 0.80f
+        private const val HUD_TOP = 0.16f
+        private const val HUD_LEFT_COL = 0.24f
+        private const val HUD_LEFT_TOP = 0.60f
+        private const val HUD_RIGHT_COL = 0.84f
         private const val HUD_RIGHT_BOTTOM = 0.50f
-        private const val MIN_BLOB_WIDTH = 0.04f
-        private const val MIN_BLOB_AREA = 0.002f
+        private const val TRACK_PAD = 1.35f
+        private const val MIN_BLOB_WIDTH = 0.03f
+        private const val MIN_BLOB_AREA = 0.001f
         private const val MIN_BLOB_HEIGHT = 5
-        private const val MERGE_GAP = 0.02f
+        private const val MERGE_GAP = 0.05f
     }
 }
