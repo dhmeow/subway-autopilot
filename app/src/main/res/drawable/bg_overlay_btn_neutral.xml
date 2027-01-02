@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@color/overlay_button" />
-    <corners android:radius="11dp" />
-    <stroke android:width="1dp" android:color="#35486C" />
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/overlay_btn_neutral" />
+    <corners android:radius="8dp" />
 </shape>
