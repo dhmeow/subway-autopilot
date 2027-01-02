@@ -7,7 +7,13 @@ import com.subwayautopilot.vision.SceneAnalysis
 import com.subwayautopilot.vision.SwipeAction
 import kotlin.math.max
 
-/**Pure decision logic for the autopilot. */
+/**
+ * Pure decision logic for the autopilot.
+ *
+ * Time-to-impact uses the perspective of the runner view: screen depth is
+ * 1 / (y - horizon), so the time to reach the runner is proportional to the
+ * rise of that value. [rate] is learned from the motion of visible hazards.
+ */
 class DecisionEngine {
 
     enum class ReasonCode {
@@ -48,7 +54,8 @@ class DecisionEngine {
     var latestDecisionAtMs: Long = NEG
         private set
 
-    var speed: Float = DEFAULT_SPEED
+    /** Depth rate: rise of 1 / (y - horizon) per second. Learned from screen motion. */
+    var rate: Float = DEFAULT_RATE
         private set
 
     private var vertical = Vertical.GROUND
@@ -58,19 +65,14 @@ class DecisionEngine {
     private var lastLaneChangeAtMs = NEG
     private var lastCoinChangeAtMs = NEG
     private var lastStepMs = 0L
-    private var lastSpeedObservationMs = NEG
 
     private var validStreak = 0
     private var wasValid = false
     private var hadValidSession = false
     private var invalidSinceMs = 0L
-    private var runStartMs = 0L
 
     private val prevHazardY = FloatArray(Playfield.LANE_COUNT) { Float.NaN }
     private val prevHazardType = arrayOfNulls<HazardType>(Playfield.LANE_COUNT)
-
-    private var visualCandidateLane = -1
-    private var visualCandidateFrames = 0
 
     private var pickupArmed = true
     private var lastPickupAtMs = NEG
@@ -81,8 +83,7 @@ class DecisionEngine {
         estimatedCoins = 0
         latestDecision = Decision(SwipeAction.NONE)
         latestDecisionAtMs = NEG
-        speed = DEFAULT_SPEED
-        lastSpeedObservationMs = NEG
+        rate = DEFAULT_RATE
         vertical = Vertical.GROUND
         verticalUntilMs = 0L
         lastJumpAtMs = NEG
@@ -94,11 +95,8 @@ class DecisionEngine {
         wasValid = false
         hadValidSession = false
         invalidSinceMs = nowMs
-        runStartMs = nowMs
         prevHazardY.fill(Float.NaN)
         prevHazardType.fill(null)
-        visualCandidateLane = -1
-        visualCandidateFrames = 0
         pickupArmed = true
         lastPickupAtMs = NEG
         lastCountedCoinY = -1f
@@ -109,8 +107,6 @@ class DecisionEngine {
         verticalUntilMs = 0L
         validStreak = 0
         wasValid = false
-        visualCandidateLane = -1
-        visualCandidateFrames = 0
         lastLaneChangeAtMs = nowMs - LANE_COOLDOWN_MS - 1L
         lastStepMs = nowMs
         pickupArmed = true
@@ -123,13 +119,10 @@ class DecisionEngine {
         verticalUntilMs = 0L
         validStreak = 0
         wasValid = false
-        visualCandidateLane = -1
-        visualCandidateFrames = 0
         lastLaneChangeAtMs = nowMs - LANE_COOLDOWN_MS - 1L
         lastJumpAtMs = NEG
         lastSlideAtMs = NEG
         lastStepMs = nowMs
-        lastSpeedObservationMs = NEG
         pickupArmed = true
         prevHazardY.fill(Float.NaN)
         prevHazardType.fill(null)
@@ -185,8 +178,6 @@ class DecisionEngine {
                 invalidSinceMs = nowMs
                 wasValid = false
             }
-            visualCandidateLane = -1
-            visualCandidateFrames = 0
             pickupArmed = true
             prevHazardY.fill(Float.NaN)
             prevHazardType.fill(null)
@@ -195,9 +186,7 @@ class DecisionEngine {
                 hadValidSession = false
                 lane = Playfield.CENTRE_LANE
                 estimatedCoins = 0
-                speed = DEFAULT_SPEED
-                lastSpeedObservationMs = NEG
-                runStartMs = nowMs
+                rate = DEFAULT_RATE
                 vertical = Vertical.GROUND
                 verticalUntilMs = 0L
                 lastJumpAtMs = NEG
@@ -209,18 +198,16 @@ class DecisionEngine {
         }
 
         if (!wasValid) {
-            onSceneEntered(scene, nowMs)
+            onSceneEntered(nowMs)
             wasValid = true
         }
         validStreak++
         if (!hadValidSession) {
             hadValidSession = true
-            runStartMs = nowMs
             estimatedCoins = 0
         }
 
-        updateSpeed(scene, nowMs, dt)
-        resyncLaneFromVision(scene, nowMs)
+        updateRate(scene, dt)
         estimatePickups(scene, nowMs)
 
         if (validStreak < WARMUP_FRAMES) {
@@ -230,6 +217,12 @@ class DecisionEngine {
         val current = lane
         val currentHazard = scene.hazards[current]
         val currentTti = ttiOf(currentHazard)
+
+        // The camera pans for a moment after a lane change, so the next
+        // frames still show the old layout. Wait until it settles.
+        if (nowMs - lastLaneChangeAtMs < LANE_SETTLE_MS) {
+            return Decision(SwipeAction.NONE)
+        }
 
         if (currentHazard != null) {
             when (currentHazard.type) {
@@ -246,7 +239,7 @@ class DecisionEngine {
                 }
 
                 HazardType.HIGH_BARRIER -> {
-                    if (currentTti <= JUMP_HORIZON_S) {
+                    if (currentTti <= SLIDE_HORIZON_S) {
                         if (vertical != Vertical.SLIDING && nowMs - lastSlideAtMs >= SLIDE_RETRY_MS) {
                             return issue(
                                 Decision(SwipeAction.DOWN, ReasonCode.SLIDE_HIGH, current, current),
@@ -259,10 +252,8 @@ class DecisionEngine {
 
                 HazardType.TRAIN, HazardType.UNKNOWN -> {
                     if (currentTti <= LANE_CHANGE_HORIZON_S) {
-                        val target = chooseHazardLane(scene, current, currentTti, collectCoins) ?: return Decision(SwipeAction.NONE)
-                        if (nowMs - lastLaneChangeAtMs < LANE_COOLDOWN_MS) {
-                            return Decision(SwipeAction.NONE)
-                        }
+                        val target = chooseHazardLane(scene, current, currentTti, collectCoins)
+                            ?: return Decision(SwipeAction.NONE)
                         val left = target < current
                         val reason = if (currentHazard.type == HazardType.UNKNOWN) {
                             if (left) ReasonCode.HAZARD_LEFT else ReasonCode.HAZARD_RIGHT
@@ -288,44 +279,40 @@ class DecisionEngine {
         return Decision(SwipeAction.NONE)
     }
 
-    private fun onSceneEntered(scene: SceneAnalysis, nowMs: Long) {
+    private fun onSceneEntered(nowMs: Long) {
         validStreak = 0
         vertical = Vertical.GROUND
         verticalUntilMs = 0L
-        visualCandidateLane = -1
-        visualCandidateFrames = 0
         pickupArmed = true
         lastCountedCoinY = -1f
         prevHazardY.fill(Float.NaN)
         prevHazardType.fill(null)
-
         lastLaneChangeAtMs = nowMs - LANE_COOLDOWN_MS - 1L
-        lastSpeedObservationMs = NEG
+        lastCoinChangeAtMs = nowMs - COIN_LANE_COOLDOWN_MS - 1L
 
-        val visual = scene.playerLane
-        if (visual != null && visual in 0 until Playfield.LANE_COUNT &&
-            scene.playerConfidence >= ENTER_CONFIDENCE
-        ) {
-            lane = visual
+        // Every run starts in the middle lane. The camera follows the runner,
+        // so the screen cannot tell which world lane the runner is in.
+        if (!hadValidSession) {
+            lane = Playfield.CENTRE_LANE
         }
     }
 
-    private fun updateSpeed(scene: SceneAnalysis, nowMs: Long, dt: Float) {
+    private fun updateRate(scene: SceneAnalysis, dt: Float) {
         var sum = 0f
         var samples = 0
         for (i in 0 until Playfield.LANE_COUNT) {
             val hazard = scene.hazards[i]
             val previousY = prevHazardY[i]
             val previousType = prevHazardType[i]
-            if (hazard != null && !previousY.isNaN()) {
+            if (hazard != null && !previousY.isNaN() && !hazard.bottomClampedByMask) {
                 val delta = hazard.yBottom - previousY
                 val sameFamily = previousType == null || previousType == hazard.type ||
                     (previousType != HazardType.TRAIN && previousType != HazardType.UNKNOWN &&
                         hazard.type != HazardType.TRAIN && hazard.type != HazardType.UNKNOWN)
-                if (sameFamily && delta > 0.003f && delta < 0.22f) {
-                    val instantaneous = delta / dt
-                    if (instantaneous in MIN_OBSERVED_SPEED..MAX_OBSERVED_SPEED) {
-                        sum += instantaneous
+                if (sameFamily && delta > 0.002f && hazard.yBottom < Playfield.COLLISION_Y + 0.15f) {
+                    val observed = (Playfield.depth(previousY) - Playfield.depth(hazard.yBottom)) / dt
+                    if (observed in MIN_OBSERVED_RATE..MAX_OBSERVED_RATE) {
+                        sum += observed
                         samples++
                     }
                 }
@@ -336,43 +323,8 @@ class DecisionEngine {
 
         if (samples > 0) {
             val observed = sum / samples
-            speed = (speed * (1f - SPEED_OBSERVATION_ALPHA) + observed * SPEED_OBSERVATION_ALPHA)
-                .coerceIn(MIN_SPEED, MAX_SPEED)
-            lastSpeedObservationMs = nowMs
-        } else {
-            val elapsedMinutes = (nowMs - runStartMs).coerceAtLeast(0L) / 60_000f
-            val prior = (0.36f + 0.065f * elapsedMinutes.coerceAtMost(9f)).coerceAtMost(0.98f)
-            val blend = if (nowMs - lastSpeedObservationMs > 900L) 0.03f else 0.005f
-            speed = (speed * (1f - blend) + prior * blend).coerceIn(MIN_SPEED, MAX_SPEED)
-        }
-    }
-
-    private fun resyncLaneFromVision(scene: SceneAnalysis, nowMs: Long) {
-        val visual = scene.playerLane
-        val valid = visual != null && visual in 0 until Playfield.LANE_COUNT &&
-            scene.playerConfidence >= RESYNC_CONFIDENCE &&
-            nowMs - lastLaneChangeAtMs >= RESYNC_HOLDOFF_MS
-        if (!valid) {
-            visualCandidateLane = -1
-            visualCandidateFrames = 0
-            return
-        }
-        if (visual == lane) {
-            visualCandidateLane = -1
-            visualCandidateFrames = 0
-            return
-        }
-        if (visual == visualCandidateLane) {
-            visualCandidateFrames++
-        } else {
-            visualCandidateLane = visual!!
-            visualCandidateFrames = 1
-        }
-        if (visualCandidateFrames >= RESYNC_FRAMES) {
-            lane = visual!!
-            visualCandidateLane = -1
-            visualCandidateFrames = 0
-            pickupArmed = true
+            rate = (rate * (1f - RATE_ALPHA) + observed * RATE_ALPHA)
+                .coerceIn(MIN_RATE, MAX_RATE)
         }
     }
 
@@ -412,10 +364,9 @@ class DecisionEngine {
         val allowed = ArrayList<Int>(2)
         for (target in candidates) {
             val targetTti = ttiOf(scene.hazards[target])
-            val clearEnough = targetTti > LANE_CHANGE_HORIZON_S + 0.08f &&
-                (targetTti.isInfinite() || targetTti > currentTti + 0.12f)
-            val muchSafer = targetTti >= 0.32f &&
-                (targetTti.isInfinite() || targetTti > currentTti + 0.25f)
+            val clearEnough = targetTti > LANE_CHANGE_HORIZON_S + 0.15f
+            val muchSafer = targetTti >= 0.55f &&
+                (targetTti.isInfinite() || targetTti > currentTti + 0.30f)
             if (clearEnough || muchSafer) {
                 allowed.add(target)
             }
@@ -516,8 +467,6 @@ class DecisionEngine {
                 lane = decision.newLane
                 lastLaneChangeAtMs = nowMs
                 lastCoinChangeAtMs = if (treasureChange) nowMs else maxOf(lastCoinChangeAtMs, nowMs)
-                visualCandidateLane = -1
-                visualCandidateFrames = 0
                 pickupArmed = true
             }
             SwipeAction.UP -> {
@@ -539,43 +488,39 @@ class DecisionEngine {
 
     private fun ttiOf(hazard: LaneHazard?): Float {
         if (hazard == null) return Float.POSITIVE_INFINITY
-        val yBottom = if (hazard.bottomClampedByMask) {
-            val maskedBottom = Playfield.PLAYER_MASK_TOP_SAFE
-            max(Playfield.PLAYER_Y, maskedBottom)
-        } else {
-            hazard.yBottom
-        }
-        return (Playfield.COLLISION_Y - yBottom) / speed
+        val yBottom = if (hazard.bottomClampedByMask) Playfield.PLAYER_MASK_TOP else hazard.yBottom
+        val tti = (Playfield.depth(yBottom) - Playfield.depth(Playfield.COLLISION_Y)) / rate
+        return max(0f, tti)
     }
 
     companion object {
         private const val NEG = Long.MIN_VALUE / 4
         private const val RETRY_DELAY_MS = 40L
 
-        const val DEFAULT_SPEED = 0.42f
-        const val MIN_SPEED = 0.22f
-        const val MAX_SPEED = 1.35f
-        private const val MIN_OBSERVED_SPEED = 0.10f
-        private const val MAX_OBSERVED_SPEED = 2.2f
-        private const val SPEED_OBSERVATION_ALPHA = 0.22f
+        const val DEFAULT_RATE = 3.2f
+        const val MIN_RATE = 0.6f
+        const val MAX_RATE = 12f
+        private const val MIN_OBSERVED_RATE = 0.5f
+        private const val MAX_OBSERVED_RATE = 14f
+        private const val RATE_ALPHA = 0.30f
 
-        const val LANE_CHANGE_HORIZON_S = 0.46f
-        const val JUMP_HORIZON_S = 0.36f
-        const val COIN_SAFE_HORIZON_S = 0.70f
+        const val LANE_CHANGE_HORIZON_S = 0.85f
+        const val JUMP_HORIZON_S = 0.35f
+        const val SLIDE_HORIZON_S = 0.35f
+        const val COIN_SAFE_HORIZON_S = 1.00f
 
         const val JUMP_STATE_MS = 650L
         const val SLIDE_STATE_MS = 540L
-        const val LANE_COOLDOWN_MS = 150L
-        const val JUMP_RETRY_MS = 160L
-        const val SLIDE_RETRY_MS = 140L
+        const val LANE_SETTLE_MS = 260L
+        const val LANE_COOLDOWN_MS = 240L
+        const val JUMP_RETRY_MS = 180L
+        const val SLIDE_RETRY_MS = 160L
         const val COIN_LANE_COOLDOWN_MS = 1100L
         private const val COIN_LANE_HOLDOFF_MS = 450L
 
+        // The first 3 valid frames after start or resume are ignored because
+        // the capture pipeline and the rate estimate are not stable yet.
         private const val WARMUP_FRAMES = 4
-        private const val ENTER_CONFIDENCE = 0.85f
-        private const val RESYNC_CONFIDENCE = 0.85f
-        private const val RESYNC_HOLDOFF_MS = 480L
-        private const val RESYNC_FRAMES = 4
 
         private const val PICKUP_START_Y = 0.72f
         private const val PICKUP_END_Y = 0.84f
