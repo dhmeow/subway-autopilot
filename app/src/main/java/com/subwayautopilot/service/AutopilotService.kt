@@ -41,6 +41,7 @@ import com.subwayautopilot.state.AutopilotPhase
 import com.subwayautopilot.state.AutopilotSnapshot
 import com.subwayautopilot.state.AutopilotState
 import com.subwayautopilot.vision.OpenCvRuntime
+import com.subwayautopilot.vision.Playfield
 import com.subwayautopilot.vision.SceneAnalysis
 import com.subwayautopilot.vision.SwipeAction
 import com.subwayautopilot.vision.VisionAnalyzer
@@ -91,7 +92,7 @@ class AutopilotService : Service() {
     private var swipeDurationMs = AppPrefs.DEFAULT_SWIPE_MS.toLong()
 
     @Volatile
-    private var collectCoins = true
+    private var collectCoins = false
 
     @Volatile
     private var detailedReadout = false
@@ -113,9 +114,42 @@ class AutopilotService : Service() {
 
     private var lastProcessedAt = 0L
     private var lastEngineStepAt = 0L
+    private var lastFrameAt = 0L
+    private var visionError: String? = null
+    private var lastVisionErrorPublishedAt = 0L
+    private var noFramesReported = false
     private var validSceneStreak = 0
     private var smoothedFps = 0f
     private val frameTimes = ArrayDeque<Long>()
+
+    /**
+     * Watches the capture loop. If no frame reaches the vision pass for
+     * [NO_FRAMES_TIMEOUT_MS], the panel shows an error instead of a silent
+     * "Waiting" state. A working frame clears it again.
+     */
+    private val frameWatchdog = object : Runnable {
+        override fun run() {
+            if (shuttingDown || !captureActive) return
+            mainHandler.postDelayed(this, WATCHDOG_PERIOD_MS)
+            if (paused) return
+            val now = SystemClock.elapsedRealtime()
+            if (lastFrameAt != 0L && now - lastFrameAt > NO_FRAMES_TIMEOUT_MS && !noFramesReported) {
+                noFramesReported = true
+                AutopilotState.update {
+                    it.copy(
+                        running = true,
+                        captureReady = true,
+                        paused = false,
+                        phase = AutopilotPhase.ERROR,
+                        statusLine = getString(R.string.status_no_frames),
+                        detailLine = getString(R.string.status_no_frames_detail),
+                        detectionLabel = DETECT_ERROR,
+                        fps = 0f
+                    )
+                }
+            }
+        }
+    }
 
     private val prefsListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> applyPreferences() }
@@ -193,6 +227,13 @@ class AutopilotService : Service() {
             abortStart()
             return
         }
+        val selfCheckError = runVisionSelfCheck()
+        if (selfCheckError != null) {
+            Log.e(TAG, "Vision self-check failed", selfCheckError)
+            toast(getString(R.string.toast_vision_selfcheck_failed, shortError(selfCheckError)))
+            abortStart()
+            return
+        }
 
         shuttingDown = false
         paused = false
@@ -252,6 +293,11 @@ class AutopilotService : Service() {
         }
 
         captureActive = true
+        lastFrameAt = SystemClock.elapsedRealtime()
+        visionError = null
+        noFramesReported = false
+        mainHandler.removeCallbacks(frameWatchdog)
+        mainHandler.postDelayed(frameWatchdog, WATCHDOG_PERIOD_MS)
         val accReady = AutopilotAccessibilityService.instance != null
         AutopilotState.update {
             it.copy(
@@ -317,6 +363,9 @@ class AutopilotService : Service() {
         }
         lastProcessedAt = 0L
         lastEngineStepAt = 0L
+        lastFrameAt = SystemClock.elapsedRealtime()
+        visionError = null
+        noFramesReported = false
         validSceneStreak = 0
         frameTimes.clear()
         smoothedFps = 0f
@@ -357,6 +406,7 @@ class AutopilotService : Service() {
     }
 
     private fun cleanupCapture() {
+        mainHandler.removeCallbacks(frameWatchdog)
         try {
             imageReader?.setOnImageAvailableListener(null, null)
         } catch (_: Throwable) {
@@ -554,15 +604,19 @@ class AutopilotService : Service() {
 
     private fun processFrame(bitmap: Bitmap, now: Long) {
         if (!captureActive) return
+        lastFrameAt = now
 
         val laneHint = synchronized(engineLock) { engine.lane }
         val scene: SceneAnalysis = try {
             vision.analyze(bitmap, overlay?.normBounds, laneHint)
         } catch (t: Throwable) {
             Log.e(TAG, "Vision analysis failed", t)
+            publishVisionError(t, now)
             return
         }
         if (!captureActive || paused) return
+        visionError = null
+        noFramesReported = false
 
         val dtMs = if (lastEngineStepAt == 0L) 0L else now - lastEngineStepAt
         lastEngineStepAt = now
@@ -579,6 +633,53 @@ class AutopilotService : Service() {
         val accReady = AutopilotAccessibilityService.instance != null
         lastAccessibilityReady = accReady
         publishRunningState(scene, now, accReady)
+    }
+
+    /**
+     * Runs the full vision pass on a small synthetic frame before capture
+     * starts, so a broken vision pipeline is reported at once.
+     */
+    private fun runVisionSelfCheck(): Throwable? {
+        val bitmap = Bitmap.createBitmap(72, 160, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.rgb(140, 118, 176))
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(20, 90, 60)
+            }
+            canvas.drawRect(28f, 70f, 44f, 120f, paint)
+            vision.analyze(bitmap, null, Playfield.CENTRE_LANE)
+            null
+        } catch (t: Throwable) {
+            t
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /** Shows a vision failure in the panel instead of a silent wait state. */
+    private fun publishVisionError(t: Throwable, now: Long) {
+        val message = shortError(t)
+        val changed = message != visionError
+        if (!changed && now - lastVisionErrorPublishedAt < VISION_ERROR_REPEAT_MS) return
+        visionError = message
+        lastVisionErrorPublishedAt = now
+        AutopilotState.update {
+            it.copy(
+                running = true,
+                captureReady = true,
+                paused = false,
+                phase = AutopilotPhase.ERROR,
+                statusLine = getString(R.string.status_vision_error),
+                detailLine = getString(R.string.status_vision_error_detail, message),
+                detectionLabel = DETECT_ERROR,
+                fps = (smoothedFps * 10f).roundToInt() / 10f
+            )
+        }
+    }
+
+    private fun shortError(t: Throwable): String {
+        return (t.message ?: t.javaClass.simpleName).replace('\n', ' ').trim().take(80)
     }
 
     /** Hands one decision to the accessibility service on the main thread. */
@@ -846,6 +947,10 @@ class AutopilotService : Service() {
         private const val DETECT_HAZARD = "HAZARD"
         private const val DETECT_PAUSED = "PAUSED"
         private const val DETECT_BLIND = "BLIND"
+        private const val DETECT_ERROR = "ERROR"
+        private const val WATCHDOG_PERIOD_MS = 1000L
+        private const val NO_FRAMES_TIMEOUT_MS = 3000L
+        private const val VISION_ERROR_REPEAT_MS = 1000L
 
         private const val PlayfieldLaneOffset = 1
         private const val PlayfieldCenterLane = 1

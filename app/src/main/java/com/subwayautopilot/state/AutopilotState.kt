@@ -10,7 +10,8 @@ enum class AutopilotPhase {
     STARTING,
     WAITING_FOR_GAME,
     RUNNING,
-    PAUSED
+    PAUSED,
+    ERROR
 }
 
 data class AutopilotSnapshot(

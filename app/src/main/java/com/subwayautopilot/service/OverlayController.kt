@@ -186,6 +186,11 @@ class OverlayController(
                 pillBg = R.drawable.bg_pill_idle
                 pillColor = context.getColor(R.color.accent_blue)
             }
+            snapshot.phase == AutopilotPhase.ERROR -> {
+                pillText = context.getString(R.string.overlay_pill_error)
+                pillBg = R.drawable.bg_pill_bad
+                pillColor = context.getColor(R.color.accent_red)
+            }
             snapshot.phase == AutopilotPhase.WAITING_FOR_GAME -> {
                 pillText = context.getString(R.string.overlay_pill_waiting)
                 pillBg = R.drawable.bg_pill_idle
@@ -229,7 +234,8 @@ class OverlayController(
                 when (detectText) {
                     context.getString(R.string.overlay_detect_clear) -> context.getColor(R.color.accent_mint)
                     context.getString(R.string.overlay_detect_hazard) -> context.getColor(R.color.accent_amber)
-                    context.getString(R.string.overlay_detect_blind) -> context.getColor(R.color.accent_red)
+                    context.getString(R.string.overlay_detect_blind),
+                    context.getString(R.string.overlay_detect_error) -> context.getColor(R.color.accent_red)
                     else -> context.getColor(R.color.text_secondary)
                 }
             )

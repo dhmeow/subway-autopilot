@@ -34,6 +34,7 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 ### Limits of the current implementation
 
 - No autonomous gameplay has been demonstrated here. The code compiles and unit tests pass, but it has not been installed and exercised on a phone.
+- The app cannot fix itself and has no internet permission by design (your requirement of a fully offline app). Self-checks only detect and show a problem: they do not change code or download updates. A code update needs a new APK built and installed.
 - The screen capture of the app freezes when the phone is screen-recording, so on-device runs cannot be recorded with the system recorder. Use another camera or the built-in debug overlay to check behavior.
 - Vision is heuristic, not a trained model. On the checked frames of the 51 s gameplay video it finds the left/right lane trains, the far centre train, the centre train close to the runner and the red-white jump barrier in the player's lane. Known errors: a thin lamp pole on the left edge of the left track is reported as a left-lane hazard; the red-white striped panel of a jump barrier can show up as a tall blob (type TRAIN) until its lower part is found; the tunnel and power-up camera views (jetpack, hoverboard) have a different perspective and are not modelled.
 - Jump (low barrier) and roll (high barrier) classification uses the shape of the blob (relative height and where the edges are). No close-up of a roll barrier exists in the checked footage, so HIGH_BARRIER is unverified; treat roll as experimental.
@@ -43,6 +44,8 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 
 ### What was changed recently
 
+- Fixed the vision pass so it can run at all: the ROI mask was created with zero size, so the first OpenCV combine threw an exception on every frame. The service caught it and sent no status update, which left the panel at "Waiting for Subway Surfers / 0.0 FPS". Version 1.0.1.
+- Added self-checks and visible errors: a tiny synthetic frame runs the whole vision pass before capture starts, a vision exception is shown in the panel (red ERROR pill, error text, FPS stays live), and a watchdog reports "No screen frames" when the capture sends nothing for 3 s.
 - Rewrote the vision pass, the lane geometry and the decision engine from frames of real gameplay recordings (886x1920 portrait).
 - Re-measured the lane geometry from 51 s of Subway Surfers gameplay (rail-line fit): vanishing point (0.446, 0.236), the runner's lane is drawn near the screen centre (x = 0.446 + 0.099 * (y - 0.236)), lanes fan out by 1.268 per lane per unit of (y - 0.236), track rails span 0.29 per unit of (y - 0.236). ROI is now 0.31-0.82, so far trains and barriers that enter at row 0.33 are seen about 1 s earlier than before.
 - Player mask split into a narrow head strip (x +-0.13 from 0.56) and a wide body strip (x +-0.30 from 0.63) so the big Santa outfit and the pet no longer count as obstacles.

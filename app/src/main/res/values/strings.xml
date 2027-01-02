@@ -91,7 +91,7 @@
     <string name="settings_about_text">Subway Autopilot analyses screenshots on this phone with OpenCV. It has no internet permission, no cloud service and no account. Lane and obstacle detection are heuristic image processing, not a trained game model.</string>
     <string name="settings_reset">Reset to defaults</string>
     <string name="settings_reset_done">Settings reset to defaults.</string>
-    <string name="settings_version">Subway Autopilot 1.0.0</string>
+    <string name="settings_version">Subway Autopilot 1.0.1</string>
     <string name="back">Back</string>
     <string name="percent_format">%1$d%%</string>
     <string name="fps_format">%1$d FPS</string>
@@ -127,6 +127,11 @@
     <string name="status_waiting_detail">Open Subway Surfers to begin.</string>
     <string name="status_waiting_accessibility">Open Subway Surfers. Reconnect Accessibility first.</string>
     <string name="status_waiting_capture">Screen capture is not ready.</string>
+    <string name="status_vision_error">Vision error</string>
+    <string name="status_vision_error_detail">Vision error: %1$s</string>
+    <string name="status_no_frames">No screen frames</string>
+    <string name="status_no_frames_detail">Screen capture sends no frames. Stop, then press Start again.</string>
+    <string name="toast_vision_selfcheck_failed">Vision self-check failed: %1$s</string>
     <string name="status_paused_line">Paused</string>
     <string name="status_paused_overlay_detail">Tap RESUME to continue.</string>
     <string name="status_active_line">Autopilot active</string>
@@ -147,11 +152,13 @@
     <string name="overlay_pill_waiting">WAITING</string>
     <string name="overlay_pill_starting">STARTING</string>
     <string name="overlay_pill_idle">IDLE</string>
+    <string name="overlay_pill_error">ERROR</string>
     <string name="overlay_detect_wait">WAIT</string>
     <string name="overlay_detect_clear">CLEAR</string>
     <string name="overlay_detect_hazard">HAZARD</string>
     <string name="overlay_detect_paused">PAUSED</string>
     <string name="overlay_detect_blind">BLIND</string>
+    <string name="overlay_detect_error">ERROR</string>
     <string name="action_jump_low">Jump: low barrier</string>
     <string name="action_slide_high">Slide: high barrier</string>
     <string name="action_train_left">Train: move left</string>

@@ -94,7 +94,11 @@ class VisionAnalyzer {
         Core.bitwise_or(ground, maskA, ground)
         Core.bitwise_not(ground, obstacle)
 
-        // Valid mask for the ROI.
+        // Valid mask for the ROI. It must be ROI-sized, because bitwise_and
+        // below combines it with ROI sub-mats of the same size.
+        if (validRoi.rows() != roiH || validRoi.cols() != w || validRoi.type() != CvType.CV_8UC1) {
+            validRoi.create(roiH, w, CvType.CV_8UC1)
+        }
         validRoi.setTo(Scalar(255.0))
         val exclude = makeExcludeRect(excludeNorm, w, h)
         var overlayOverTrack = false
@@ -129,9 +133,11 @@ class VisionAnalyzer {
         val roiRect = Rect(0, roiTop, w, roiH)
         val rawObstacle = obstacle.submat(roiRect)
         Core.bitwise_and(rawObstacle, validRoi, obstacleRoi)
+        rawObstacle.release()
         val rawEdges = edges.submat(roiRect).clone()
         val warmRoi = warm.submat(roiRect)
         Core.bitwise_not(warmRoi, maskB)
+        warmRoi.release()
         Core.bitwise_and(rawEdges, maskB, rawEdges)
         Core.bitwise_and(rawEdges, validRoi, rawEdges)
         Imgproc.integral(rawEdges, edgeIntegral, CvType.CV_32S)

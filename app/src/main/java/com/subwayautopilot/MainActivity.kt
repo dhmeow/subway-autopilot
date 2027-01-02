@@ -133,6 +133,10 @@ class MainActivity : AppCompatActivity() {
                 headline = getString(R.string.status_starting)
                 detail = getString(R.string.status_starting_detail)
             }
+            snapshot.phase == AutopilotPhase.ERROR -> {
+                headline = snapshot.statusLine.ifBlank { getString(R.string.status_vision_error) }
+                detail = snapshot.detailLine
+            }
             snapshot.phase == AutopilotPhase.WAITING_FOR_GAME -> {
                 headline = getString(R.string.status_waiting)
                 detail = snapshot.detailLine.ifBlank { getString(R.string.status_waiting_detail) }
