@@ -111,7 +111,7 @@ class DecisionEngineTest {
         engine.reset(0L)
         // The runner's body hides everything below PLAYER_MASK_TOP, so the
         // vision pass reports the masked bottom and marks the hazard clamped.
-        // TTI at the mask row: (1/0.33 - 1/0.48) / 3.2 = 0.30 s.
+        // TTI at the mask row: (1/0.40 - 1/0.48) / 3.2 = 0.13 s.
         val frame = scene(
             hazards = mapOf(
                 1 to LaneHazard(
