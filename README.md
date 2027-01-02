@@ -44,7 +44,7 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 
 ### What was changed recently
 
-- Fixed the vision pass so it can run at all: the ROI mask was created with zero size, so the first OpenCV combine threw an exception on every frame. The service caught it and sent no status update, which left the panel at "Waiting for Subway Surfers / 0.0 FPS". Version 1.0.1.
+- Fixed the vision pass so it can run at all: the ground mask and the ROI mask were created with zero size, so the first OpenCV combine threw an exception on every frame. The service caught it and sent no status update, which left the panel at "Waiting for Subway Surfers / 0.0 FPS". Version 1.0.1.
 - Added self-checks and visible errors: a tiny synthetic frame runs the whole vision pass before capture starts, a vision exception is shown in the panel (red ERROR pill, error text, FPS stays live), and a watchdog reports "No screen frames" when the capture sends nothing for 3 s.
 - Rewrote the vision pass, the lane geometry and the decision engine from frames of real gameplay recordings (886x1920 portrait).
 - Re-measured the lane geometry from 51 s of Subway Surfers gameplay (rail-line fit): vanishing point (0.446, 0.236), the runner's lane is drawn near the screen centre (x = 0.446 + 0.099 * (y - 0.236)), lanes fan out by 1.268 per lane per unit of (y - 0.236), track rails span 0.29 per unit of (y - 0.236). ROI is now 0.31-0.82, so far trains and barriers that enter at row 0.33 are seen about 1 s earlier than before.

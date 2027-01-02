@@ -76,6 +76,10 @@ class VisionAnalyzer {
         Imgproc.Canny(blurred, edges, 55.0, 140.0)
 
         // Ground classes: pixels that are NOT an obstacle (HSV, OpenCV 0-179).
+        // The mask must have the work-frame size before the first bitwise_or.
+        if (ground.rows() != h || ground.cols() != w || ground.type() != CvType.CV_8UC1) {
+            ground.create(h, w, CvType.CV_8UC1)
+        }
         ground.setTo(Scalar(0.0))
         groundClass(104.0, 25.0, 140.0, 152.0, 190.0, 255.0)   // lavender track
         groundClass(0.0, 0.0, 205.0, 179.0, 70.0, 255.0)      // white snow / glare
