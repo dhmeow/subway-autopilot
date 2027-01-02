@@ -44,6 +44,7 @@ import com.subwayautopilot.vision.OpenCvRuntime
 import com.subwayautopilot.vision.Playfield
 import com.subwayautopilot.vision.SceneAnalysis
 import com.subwayautopilot.vision.SwipeAction
+import com.subwayautopilot.vision.SimDebug
 import com.subwayautopilot.vision.VisionAnalyzer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -790,7 +791,8 @@ class AutopilotService : Service() {
                 fps = (smoothedFps * 10f).roundToInt() / 10f,
                 lane = if (scene.validGame) laneNumber else null,
                 coinsEstimated = coinsEstimate,
-                lastAction = if (latestAction != SwipeAction.NONE) latestReason else ""
+                lastAction = if (latestAction != SwipeAction.NONE) latestReason else "",
+                debug = scene.debug
             )
         }
     }
