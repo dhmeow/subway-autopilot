@@ -1,6 +1,6 @@
 ## Overview
 
-`subway-autopilot` is an Android app that plays [Online Subway Race (OSR)](https://play.google.com/store/apps/details?id=com.qcreal.ug.quickrace) for you.
+`subway-autopilot` is an Android app that plays the 3-lane runner game shown in the user's recordings (Subway Surfers, 886x1920 portrait) for you.
 
 The app reads the device screen through MediaProjection, uses the captured bitmap to decide swipes, and sends those swipes through AccessibilityService. It is meant for testing and research only: the APK is debug-signed and the behavior is not proven safe for real value.
 
@@ -8,7 +8,7 @@ The app reads the device screen through MediaProjection, uses the captured bitma
 
 - Opens a MediaProjection session to capture screenshots.
 - Down-samples and crops toward the playfield ROI.
-- Runs a heuristic vision pass tuned on real gameplay frames of this game: colour classes remove track, snow, rails and pickups; what is left is cut into connected blobs; every blob is placed in the lane that holds its base row, and classified as train / barrier / unknown.
+- Runs a heuristic vision pass tuned on real Subway Surfers gameplay frames: colour classes remove track, snow, rails and their shadows, ties and pickups; what is left is cut into connected blobs; every blob is placed in the lane under its base band (counted per pixel), and classified as train / barrier / unknown. Blobs whose base is not on a track are dropped as scenery.
 - Builds a scene: hazards per lane, overlay and occlusion estimates.
 - Runs a pure decision engine over the scene with a perspective time-to-impact (computed from the screen height of each hazard) and issues LEFT / RIGHT / UP / DOWN when needed.
 - Sends the gestures through AccessibilityService with retries and timing guards.
@@ -35,7 +35,7 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 
 - No autonomous gameplay has been demonstrated here. The code compiles and unit tests pass, but it has not been installed and exercised on a phone.
 - The screen capture of the app freezes when the phone is screen-recording, so on-device runs cannot be recorded with the system recorder. Use another camera or the built-in debug overlay to check behavior.
-- Vision is heuristic, not a trained model. On the supplied gameplay frames it now finds the side trains, the centre train close to the runner, and the red present box at the end of the second run. It still misses or misfiles some far or edge objects: the centre red box at about 9 s was merged with the left train, a passing snow pile on the right was reported as a train, and a far striped barrier in the right lane was reported as a low barrier.
+- Vision is heuristic, not a trained model. On the checked frames of the 51 s gameplay video it finds the left/right lane trains, the far centre train, the centre train close to the runner and the red-white jump barrier in the player's lane. Known errors: a thin lamp pole on the left edge of the left track is reported as a left-lane hazard; the red-white striped panel of a jump barrier can show up as a tall blob (type TRAIN) until its lower part is found; the tunnel and power-up camera views (jetpack, hoverboard) have a different perspective and are not modelled.
 - Jump (low barrier) and roll (high barrier) classification uses the shape of the blob (relative height and where the edges are). No close-up of a roll barrier exists in the checked footage, so HIGH_BARRIER is unverified; treat roll as experimental.
 - Player lane is tracked from issued swipes only. It is reset to the centre lane when a new session starts; a manual lane change or missed swipe leaves it wrong until restart.
 - Coins and power-ups are ignored on purpose: they are removed from obstacle detection and the engine does not move toward them.
@@ -43,7 +43,11 @@ The debug APK is written to `app/build/outputs/apk/debug/`. Install it on a devi
 
 ### What was changed recently
 
-- Rewrote the vision pass, the lane geometry and the decision engine from frames of a real gameplay recording (886x1920 portrait): horizon at 0.22, collision at 0.70, ROI 0.40-0.80, player body masked from 0.55, HUD columns masked.
+- Rewrote the vision pass, the lane geometry and the decision engine from frames of real gameplay recordings (886x1920 portrait).
+- Re-measured the lane geometry from 51 s of Subway Surfers gameplay (rail-line fit): vanishing point (0.446, 0.236), the runner's lane is drawn near the screen centre (x = 0.446 + 0.099 * (y - 0.236)), lanes fan out by 1.268 per lane per unit of (y - 0.236), track rails span 0.29 per unit of (y - 0.236). ROI is now 0.31-0.82, so far trains and barriers that enter at row 0.33 are seen about 1 s earlier than before.
+- Player mask split into a narrow head strip (x +-0.13 from 0.56) and a wide body strip (x +-0.30 from 0.63) so the big Santa outfit and the pet no longer count as obstacles.
+- Ground classes extended with rail shadow (S up to 205, V down to 105) and shadowed lavender (H 112-145, S 55-160, V 90-139); HUD masks updated (left column x<0.24 y>0.60, right cards x>0.84 y<0.50).
+- Lane assignment now uses the pixel count of the base band inside each lane cell (0.6 of pixels, else best lane plus any second lane >= 0.3), and blobs are merged across a 0.05 ROI gap so a train base is not split off.
 - Swipes: the engine now swipes only when the target lane is expected to stay clear until the runner has moved, picks the lane with the most time, and ignores the current lane for a short settle time after a swipe so it does not swipe back and forth.
 - Threat detection: trains, walls of trains and boxes are found by colour-class blobs; a blob blocks every lane it covers at its base row.
 - Time-to-impact is computed in perspective from the hazard's base row, so far objects are not treated like near ones; the approach rate is learned from the observed motion.
