@@ -2,6 +2,8 @@ package com.subwayautopilot.service
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Typeface
@@ -20,6 +22,8 @@ import android.widget.TextView
 import com.subwayautopilot.R
 import com.subwayautopilot.state.AutopilotPhase
 import com.subwayautopilot.state.AutopilotSnapshot
+import com.subwayautopilot.vision.HazardType
+import com.subwayautopilot.vision.SimDebug
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -66,6 +70,8 @@ class OverlayController(
     private var stopButton: TextView? = null
     private var footer: FrameLayout? = null
     private var resizeIcon: ImageView? = null
+    private var debugView: DebugView? = null
+    private var debugVisible = false
 
     private var collapsed = false
     private var expandedHeight = 0
@@ -260,6 +266,15 @@ class OverlayController(
         updateButton(startButton, startText, startEnabled, START_BUTTON)
         updateButton(pauseButton, context.getString(R.string.overlay_pause), snapshot.running && !paused, PAUSE_BUTTON)
         updateButton(stopButton, context.getString(R.string.overlay_stop), snapshot.running, STOP_BUTTON)
+
+        // Update debug overlay if visible.
+        if (debugVisible && snapshot.debug != null) {
+            debugView?.debug = snapshot.debug
+            debugView?.playerLaneX = snapshot.debug?.playerX ?: 0.5f
+            debugView?.visibility = View.VISIBLE
+        } else if (debugView != null) {
+            debugView?.visibility = if (debugVisible) View.VISIBLE else View.GONE
+        }
     }
 
     /** Called after a rebuild so the next render fills every view again. */
@@ -493,6 +508,17 @@ class OverlayController(
         updateButton(pauseButton, context.getString(R.string.overlay_pause), false, PAUSE_BUTTON)
         updateButton(stopButton, context.getString(R.string.overlay_stop), false, STOP_BUTTON)
 
+        // Debug toggle (small button to show/hide the debug view).
+        val debugToggle = makeButton(
+            "DEBUG",
+            R.drawable.bg_overlay_btn_neutral,
+            context.getColor(R.color.text_primary),
+            context.getString(R.string.settings_about_debug)
+        ) { toggleDebug() }
+        debugToggle.visibility = if (debugVisible) View.VISIBLE else View.GONE
+        buttons.addView(debugToggle)
+        updateButton(debugToggle, "DEBUG", debugVisible, DEBUG_BUTTON)
+
         // Bottom resize strip: drag horizontally or vertically.
         val footerBox = FrameLayout(context).apply {
             contentDescription = context.getString(R.string.overlay_resize)
@@ -513,6 +539,15 @@ class OverlayController(
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             marginEnd = dp(1)
         })
+
+        // Debug overlay view (mini-map of the playfield).
+        debugView = DebugView(context).apply {
+            visibility = if (debugVisible) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)
+            ).apply { topMargin = dp(4) }
+        }
+        panelView.addView(debugView!!)
 
         // Drag listeners on the header and its non-clickable labels.
         header.setOnTouchListener(dragTouchListener)
@@ -596,6 +631,22 @@ class OverlayController(
     // ---------------------------------------------------------------------
     // Collapse / drag / resize
     // ---------------------------------------------------------------------
+
+    private fun toggleDebug() {
+        debugVisible = !debugVisible
+        debugView?.visibility = if (debugVisible) View.VISIBLE else View.GONE
+        // The debug toggle button is the 4th button (index 3).
+        // We find it by walking the buttons row.
+        val row = buttonsRow ?: return
+        for (i in 0 until row.childCount) {
+            val view = row.getChildAt(i)
+            if (view is TextView && view.contentDescription == context.getString(R.string.overlay_debug)) {
+                view.alpha = if (debugVisible) 1f else 0.42f
+                view.isEnabled = debugVisible
+            }
+        }
+        prefs.edit().putBoolean(KEY_DEBUG, debugVisible).apply()
+    }
 
     private fun toggleCollapsed() {
         collapsed = !collapsed
@@ -742,6 +793,95 @@ class OverlayController(
     /** Pixel size at density scale, ignoring the system font scale. */
     private fun sp(value: Float): Float = value * density
 
+    /** Draws the debug overlay packet (lane cells, hazard boxes, TTI) inside
+     * the panel. Only visible when the debug flag is on and the snapshot
+     * carries debug info.
+     */
+    private class DebugView(context: Context) : View(context) {
+        private val paint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.FILL
+        }
+        private val linePaint = Paint().apply {
+            isAntiAlias = true
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        private val textPaint = Paint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.WHITE
+            textSize = 11f
+            typeface = Typeface.create("monospace", Typeface.NORMAL)
+        }
+
+        var debug: com.subwayautopilot.vision.SimDebug? = null
+        var playerLaneX: Float = 0.5f
+
+        override fun onDraw(canvas: Canvas) {
+            val debug = debug ?: return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            // Background.
+            paint.color = android.graphics.Color.argb(120, 0, 0, 0)
+            canvas.drawRect(0f, 0f, w, h, paint)
+
+            // Lane cells.
+            for (cell in debug.laneCells) {
+                paint.color = android.graphics.Color.argb(40, 120, 200, 255)
+                canvas.drawRect(
+                    cell.left * w, cell.top * h,
+                    cell.right * w, cell.bottom * h,
+                    paint
+                )
+                linePaint.color = android.graphics.Color.argb(120, 120, 200, 255)
+                canvas.drawRect(
+                    cell.left * w, cell.top * h,
+                    cell.right * w, cell.bottom * h,
+                    linePaint
+                )
+            }
+
+            // Horizon line.
+            val horizonY = debug.horizonY * h
+            linePaint.color = android.graphics.Color.argb(180, 255, 255, 255)
+            canvas.drawLine(0f, horizonY, w, horizonY, linePaint)
+
+            // Player lane marker.
+            paint.color = android.graphics.Color.argb(180, 255, 80, 80)
+            canvas.drawCircle(debug.playerX * w, debug.horizonY * h + (h - debug.horizonY * h) * 0.5f, 4f, paint)
+
+            // Hazards.
+            for (hazard in debug.hazards) {
+                val color = when (hazard.type) {
+                    com.subwayautopilot.vision.HazardType.LOW_BARRIER -> android.graphics.Color.rgb(255, 220, 80)
+                    com.subwayautopilot.vision.HazardType.HIGH_BARRIER -> android.graphics.Color.rgb(255, 140, 80)
+                    com.subwayautopilot.vision.HazardType.TRAIN -> android.graphics.Color.rgb(140, 140, 140)
+                    com.subwayautopilot.vision.HazardType.UNKNOWN -> android.graphics.Color.rgb(200, 100, 200)
+                }
+                paint.color = android.graphics.Color.argb(160, android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color))
+                canvas.drawRect(
+                    hazard.left * w, hazard.top * h,
+                    hazard.right * w, hazard.bottom * h,
+                    paint
+                )
+                linePaint.color = color
+                canvas.drawRect(
+                    hazard.left * w, hazard.top * h,
+                    hazard.right * w, hazard.bottom * h,
+                    linePaint
+                )
+                // TTI label.
+                val ttiText = String.format("%.2fs", hazard.tti)
+                textPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(ttiText, hazard.left * w + 2f, hazard.top * h - 2f, textPaint)
+            }
+
+            // Legend.
+            textPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("DEBUG DATA · L1 L2 L3 · box = hazard · label = TTI", 4f, h - 4f, textPaint)
+        }
+    }
+
     companion object {
         private const val TAG = "SubwayAutopilotOverlay"
         private const val LAYOUT_PREFS = "overlay_layout"
@@ -761,5 +901,8 @@ class OverlayController(
         private const val START_BUTTON = 0
         private const val PAUSE_BUTTON = 1
         private const val STOP_BUTTON = 2
+        private const val DEBUG_BUTTON = 3
+
+        private const val KEY_DEBUG = "debug"
     }
 }
