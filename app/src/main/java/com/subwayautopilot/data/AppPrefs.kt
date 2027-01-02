@@ -22,7 +22,7 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putInt(KEY_SWIPE_MS, value.coerceIn(MIN_SWIPE_MS, MAX_SWIPE_MS)).apply()
 
     var collectCoins: Boolean
-        get() = prefs.getBoolean(KEY_COLLECT_COINS, true)
+        get() = prefs.getBoolean(KEY_COLLECT_COINS, false)
         set(value) = prefs.edit().putBoolean(KEY_COLLECT_COINS, value).apply()
 
     var detailedReadout: Boolean
@@ -55,7 +55,7 @@ class AppPrefs(context: Context) {
 
         const val MIN_TARGET_FPS = 6
         const val MAX_TARGET_FPS = 20
-        const val DEFAULT_TARGET_FPS = 18
+        const val DEFAULT_TARGET_FPS = 20
 
         const val MIN_SWIPE_MS = 60
         const val MAX_SWIPE_MS = 250
