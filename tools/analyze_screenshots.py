@@ -12,25 +12,30 @@ import cv2
 import numpy as np
 
 # --- Playfield.kt -----------------------------------------------------------
-HORIZON_Y = 0.22
-PLAYER_Y = 0.82
-ROI_TOP = 0.40
-ROI_BOTTOM = 0.80
+HORIZON_X = 0.446
+HORIZON_Y = 0.236
+PLAYER_Y = 0.80
+ROI_TOP = 0.31
+ROI_BOTTOM = 0.82
 COLLISION_Y = 0.70
-LANE_CENTER_X = 0.488
-LANE_WIDTH_SLOPE = 0.57
-LANE_CAMERA_SHIFT = 0.19
-PLAYER_MASK_TOP = 0.55
-PLAYER_MASK_HALF = 0.19
+CENTRE_SLOPE = 0.099
+LANE_SPREAD_SLOPE = 1.268
+PLAYER_MASK_TOP = 0.56
+PLAYER_MASK_HALF = 0.13
+PLAYER_BODY_TOP = 0.63
+PLAYER_BODY_HALF = 0.30
+TRACK_HALF_SLOPE = 0.29
 
 # --- VisionAnalyzer.kt ------------------------------------------------------
 WORK_WIDTH = 270
-HUD_LEFT_COL = 0.235
-HUD_LEFT_TOP = 0.58
-HUD_RIGHT_COL = 0.80
+HUD_TOP = 0.16
+HUD_LEFT_COL = 0.24
+HUD_LEFT_TOP = 0.60
+HUD_RIGHT_COL = 0.84
 HUD_RIGHT_BOTTOM = 0.50
-MIN_BLOB_WIDTH = 0.04
-MIN_BLOB_AREA = 0.002
+CELL_PAD = 1.35
+MIN_BLOB_WIDTH = 0.03
+MIN_BLOB_AREA = 0.001
 MIN_BLOB_HEIGHT = 5
 SENS = 1.0
 RATE = 3.2
@@ -45,11 +50,16 @@ def tti(y):
 
 
 def lane_half(y):
-    return max(0.015, 0.5 * LANE_WIDTH_SLOPE * (y - HORIZON_Y))
+    return max(0.015, 0.5 * LANE_SPREAD_SLOPE * (y - HORIZON_Y))
 
 
 def lane_center(lane, y, hint):
-    return LANE_CENTER_X + LANE_CAMERA_SHIFT * (hint - 1) + (lane - hint) * LANE_WIDTH_SLOPE * (y - HORIZON_Y)
+    k = lane - hint
+    return HORIZON_X + (CENTRE_SLOPE + LANE_SPREAD_SLOPE * k) * (y - HORIZON_Y)
+
+
+def track_half(y):
+    return TRACK_HALF_SLOPE * max(0.0, y - HORIZON_Y)
 
 
 def nearest_lane_to(x, y, hint):
@@ -72,11 +82,12 @@ def analyze(path, outdir, hint=1):
     edges = (cv2.Canny(blurred, 55, 140) > 0).astype(np.uint8) * 255
 
     # Ground classes: pixels that are NOT an obstacle.
-    ground = ((Hh >= 104) & (Hh <= 152) & (S >= 25) & (S <= 190) & (V >= 185)) \
+    ground = ((Hh >= 104) & (Hh <= 152) & (S >= 25) & (S <= 190) & (V >= 140)) \
         | ((V >= 205) & (S <= 70)) \
         | ((Hh >= 150) & (Hh <= 172) & (S >= 40) & (S <= 140) & (V >= 140)) \
         | (((Hh >= 173) | (Hh <= 6)) & (S >= 40) & (S <= 150) & (V >= 140)) \
-        | ((Hh >= 100) & (Hh <= 122) & (S >= 50) & (S <= 150) & (V >= 130) & (V <= 200))
+        | ((Hh >= 100) & (Hh <= 122) & (S >= 50) & (S <= 205) & (V >= 105) & (V <= 200)) \
+        | ((Hh >= 112) & (Hh <= 145) & (S >= 55) & (S <= 160) & (V >= 90) & (V < 140))
     warm = cv2.inRange(hsv.astype(np.uint8), np.array([8, 60, 90]), np.array([48, 255, 255]))
     warm_d = cv2.dilate(warm, np.ones((5, 5), np.uint8))
     cyan = cv2.inRange(hsv.astype(np.uint8), np.array([90, 150, 175]), np.array([118, 255, 255]))
@@ -95,12 +106,19 @@ def analyze(path, outdir, hint=1):
         if x1 > x0 and y1 > y0:
             mat[y0:y1, x0:x1] = 0
 
+    # Top HUD bar, left mission column, right score cards.
+    zero_rect(valid, 0, 0, w, int(round(h * HUD_TOP)) - roi_top)
     zero_rect(valid, 0, int(round(h * HUD_LEFT_TOP)) - roi_top, int(round(w * HUD_LEFT_COL)), roi_h)
     zero_rect(valid, int(round(w * HUD_RIGHT_COL)), 0, w, int(round(h * HUD_RIGHT_BOTTOM)) - roi_top)
+    # Runner's own body: hide the strip below the head in the runner's lane.
     px = lane_center(hint, PLAYER_Y, hint) * w
     strip = PLAYER_MASK_HALF * w
     mask_top_row = int(round(h * PLAYER_MASK_TOP))
     zero_rect(valid, int(math.floor(px - strip)), mask_top_row - roi_top, int(math.ceil(px + strip)), roi_h)
+    # Wide coat / Santa outfit / pet below the head line.
+    body_strip = PLAYER_BODY_HALF * w
+    zero_rect(valid, int(math.floor(px - body_strip)), int(round(h * PLAYER_BODY_TOP)) - roi_top,
+              int(math.ceil(px + body_strip)), roi_h)
     valid_pixels = int((valid > 0).sum())
 
     obst_roi = obstacle[roi_top:roi_bottom].copy()
@@ -127,7 +145,7 @@ def analyze(path, outdir, hint=1):
             continue
         blobs.append([left, top, bw, bh, area])
     # Merge pieces of the same object (lanterns, coins in front of a train).
-    gap_limit = max(2, int(round(0.02 * roi_h)))
+    gap_limit = max(2, int(round(0.05 * roi_h)))
     changed = True
     while changed:
         changed = False
@@ -153,17 +171,35 @@ def analyze(path, outdir, hint=1):
         bottom = top + bh - 1
         y_bottom = (roi_top + bottom + 1) / h
         y_top = (roi_top + top) / h
-        xc = (left + bw / 2) / w
-        xl, xr = left / w, (left + bw) / w
+        # Base band: lowest quarter of the blob (min 4 rows). Lane membership
+        # uses the pixel count per lane cell, not the bounding box, because a
+        # tall object can bleed sidewards at its base.
+        band_h = max(4, bh // 4)
+        base = obst_roi[max(0, bottom - band_h + 1):bottom + 1, left:left + bw] > 0
+        cols = np.arange(left, left + bw)
+        col_counts = base.sum(axis=0).astype(float)
+        total = float(col_counts.sum())
+        if total <= 0:
+            continue
+        xc = float((cols * col_counts).sum() / total) / w
         half = lane_half(y_bottom)
-        lanes = []
+        fracs = {}
         for c in range(3):
             cxn = lane_center(c, y_bottom, hint)
-            ov = min(xr, cxn + half) - max(xl, cxn - half)
-            if ov >= 0.6 * 2 * half:
-                lanes.append(c)
+            inside = (cols >= (cxn - half) * w) & (cols <= (cxn + half) * w)
+            fracs[c] = float(col_counts[inside].sum()) / total
+        # Scenery filter: the base must sit on one of the three tracks, not on
+        # the buildings or snow banks beside them.
+        tol = track_half(y_bottom) * CELL_PAD + 0.01
+        if not any(abs(xc - lane_center(c, y_bottom, hint)) <= tol for c in range(3)):
+            continue
+        lanes = [c for c in range(3) if fracs[c] >= 0.6]
         if not lanes:
-            lanes = [nearest_lane_to(xc, y_bottom, hint)]
+            best = max(range(3), key=lambda c: fracs[c])
+            lanes = [best]
+            for c in range(3):
+                if c != best and fracs[c] >= 0.3:
+                    lanes.append(c)
         lane_w = max(4.0, 2 * lane_half(y_bottom) * w)
         rel = bh / lane_w
         reaches_top = top <= 1
@@ -189,7 +225,7 @@ def analyze(path, outdir, hint=1):
                     x0=left / w, x1=(left + bw) / w, clamped=clamped,
                     elevated=elevated, reaches_top=reaches_top,
                     tti=tti(PLAYER_MASK_TOP if clamped else y_bottom))
-        print(f' blob x=[{cand["x0"]:.2f},{cand["x1"]:.2f}] y=[{y_top:.3f},{y_bottom:.3f}] area={area} '
+        print(f' blob x=[{cand["x0"]:.2f},{cand["x1"]:.2f}] baseXc={xc:.2f} y=[{y_top:.3f},{y_bottom:.3f}] area={area} '
               f'relH={rel:.2f} topEx={top_avg:.3f} botEx={bot_avg:.3f} elev={elevated} clamped={clamped} '
               f'tti={cand["tti"]:.2f} -> lanes {lanes} {typ}')
         for lane in lanes:
@@ -207,10 +243,12 @@ def analyze(path, outdir, hint=1):
         y1 = int(hz['y_bottom'] * oh)
         cv2.rectangle(out, (x0, y0), (x1, y1), colors.get(hz['type'], (0, 0, 255)), 2)
         cv2.putText(out, hz['type'], (max(2, x0), max(14, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, colors.get(hz['type'], (0, 0, 255)), 1)
-    # lane centre lines for visual review
+    # lane cells for visual review
     for lane in range(3):
-        pts = [(int(lane_center(lane, y, hint) * ow), int(y * oh)) for y in np.linspace(ROI_TOP, ROI_BOTTOM, 8)]
-        cv2.polylines(out, [np.array(pts, dtype=np.int32)], False, (255, 255, 0), 1)
+        for side in (-1, 1):
+            pts = [(int((lane_center(lane, y, hint) + side * lane_half(y)) * ow), int(y * oh))
+                   for y in np.linspace(ROI_TOP, ROI_BOTTOM, 8)]
+            cv2.polylines(out, [np.array(pts, dtype=np.int32)], False, (255, 255, 0), 1)
     outpath = os.path.join(outdir, 'annot_' + os.path.splitext(os.path.basename(path))[0] + '.jpg')
     cv2.imwrite(outpath, out, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     print('annotated ->', outpath)
